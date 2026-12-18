@@ -4,16 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>Room Measure</title>
-<meta name="theme-color" content="#101820">
+<meta name="theme-color" content="#f4f7fb">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   :root{
-    --bg:#101820; --panel:#18232e; --panel2:#213040; --line:#2c3d4f; --fg:#eef2f5; --muted:#8fa0b1;
-    --accent:#ffc928; --accent-ink:#1d1600; --cyan:#3fd5ee; --pink:#ff5c93; --bad:#ff5a4f;
-    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --bg:#f4f7fb; --panel:#ffffff; --panel2:#eaf0f7; --line:#dfe6ee; --fg:#0f1b2d; --muted:#5f6f82;
+    --accent:#2563eb; --accent-ink:#ffffff; --accent-soft:#e6eefc; --cyan:#14b8a6; --pink:#f97316; --bad:#dc2626;
+    --shadow:0 1px 2px rgba(15,27,45,.06),0 4px 16px rgba(15,27,45,.06);
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;height:100%}
@@ -24,19 +26,20 @@
     padding:max(14px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom));overflow-y:auto}
   .wrap{max-width:560px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:14px}
   header{display:flex;align-items:center;justify-content:space-between;gap:10px}
-  h1{font-size:22px;margin:0;letter-spacing:.01em}
+  h1{font-size:22px;margin:0;letter-spacing:-.01em;font-weight:800;display:flex;align-items:center;gap:10px}
+  h1 img{width:34px;height:34px;border-radius:10px}
   h1 span{color:var(--accent)}
   h2{font-size:13px;margin:10px 0 0;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:600}
-  .pill{background:var(--panel2);border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600}
+  .pill{background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600}
   .big{background:var(--accent);color:var(--accent-ink);border-radius:18px;padding:22px;font-size:20px;font-weight:700;
-    display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 6px 24px rgba(255,201,40,.18)}
+    display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 6px 20px rgba(37,99,235,.28)}
   .row{display:flex;gap:10px}
   .row>button{flex:1}
-  .btn{background:var(--panel2);border-radius:14px;padding:14px 12px;font-size:15px;font-weight:600}
+  .btn{background:var(--panel);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:14px;padding:14px 12px;font-size:15px;font-weight:600}
   .btn.danger{color:var(--bad)}
-  .note{background:#2a2312;border:1px solid #5b4a14;color:#ffe08a;border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.45}
+  .note{background:#fff7e6;border:1px solid #f5d48a;color:#7a4b00;border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.45}
   .muted{color:var(--muted);font-size:14px;line-height:1.45}
-  .card{background:var(--panel);border-radius:16px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;width:100%}
+  .card{background:var(--panel);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:16px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;width:100%}
   .card b{display:block;font-size:16px}
   .card small{color:var(--muted);font-size:13px}
   .card .go{color:var(--accent);font-size:22px}
@@ -47,7 +50,7 @@
   #overlay button{pointer-events:auto}
   #arTop{position:absolute;left:0;right:0;top:0;padding:max(12px,env(safe-area-inset-top)) 12px 0;display:flex;flex-direction:column;align-items:center;gap:10px}
   #modes{display:flex;background:rgba(10,16,22,.72);border-radius:999px;padding:4px;gap:2px}
-  #modes button{background:transparent;color:#cfd8e0;padding:9px 14px;border-radius:999px;font-size:14px;font-weight:600}
+  #modes button{background:transparent;color:#e2e8f0;padding:9px 14px;border-radius:999px;font-size:14px;font-weight:600}
   #modes button.on{background:var(--accent);color:var(--accent-ink)}
   #readout{background:rgba(10,16,22,.78);border-radius:16px;padding:8px 18px;font-size:30px;font-weight:800;min-width:140px;text-align:center;font-variant-numeric:tabular-nums}
   #hint{background:rgba(10,16,22,.6);border-radius:12px;padding:7px 12px;font-size:14px;text-align:center;max-width:92%;line-height:1.35}
@@ -64,27 +67,27 @@
   #arCanvas{position:fixed;inset:0;z-index:-1;visibility:hidden}
 
   /* plan */
-  #planCanvas{width:100%;height:52vh;background:#f6f4ef;border-radius:16px;touch-action:none}
+  #planCanvas{width:100%;height:52vh;background:#fff;box-shadow:var(--shadow);border:1px solid var(--line);border-radius:16px;touch-action:none}
   .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-  .stat{background:var(--panel);border-radius:14px;padding:10px 12px}
+  .stat{background:var(--panel);box-shadow:var(--shadow);border-radius:14px;padding:10px 12px}
   .stat small{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
   .stat b{font-size:17px}
-  .walls{background:var(--panel);border-radius:14px;padding:6px 14px;font-size:14px}
+  .walls{background:var(--panel);box-shadow:var(--shadow);border-radius:14px;padding:6px 14px;font-size:14px}
   .walls div{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)}
   .walls div:last-child{border:0}
-  .back{background:var(--panel2);border-radius:12px;padding:9px 13px;font-size:15px;font-weight:600}
+  .back{background:var(--panel);box-shadow:var(--shadow);border-radius:12px;padding:9px 13px;font-size:15px;font-weight:600}
 
   /* 3D */
   #view3d{padding:0}
   #v3Top{position:absolute;left:0;right:0;top:0;padding:max(10px,env(safe-area-inset-top)) 12px 8px;display:flex;align-items:center;gap:8px;z-index:2;
-    background:linear-gradient(rgba(16,24,32,.95),rgba(16,24,32,0))}
+    background:linear-gradient(rgba(244,247,251,.97),rgba(244,247,251,0))}
   #v3Top .title{flex:1;font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #v3Canvas{position:absolute;inset:0;touch-action:none}
-  #v3Bottom{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:8px 0 max(10px,env(safe-area-inset-bottom));background:linear-gradient(rgba(16,24,32,0),rgba(16,24,32,.96) 30%)}
+  #v3Bottom{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:8px 0 max(10px,env(safe-area-inset-bottom));background:linear-gradient(rgba(244,247,251,0),rgba(244,247,251,.97) 30%)}
   #palette{display:flex;gap:8px;overflow-x:auto;padding:4px 12px 2px;scrollbar-width:none}
   #palette::-webkit-scrollbar{display:none}
-  #palette button{flex:none;background:var(--panel2);border-radius:12px;padding:10px 12px;font-size:14px;font-weight:600;white-space:nowrap}
-  #selPanel{margin:0 12px 8px;background:var(--panel);border-radius:16px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+  #palette button{flex:none;background:var(--panel);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px;font-weight:600;white-space:nowrap}
+  #selPanel{margin:0 12px 8px;background:var(--panel);box-shadow:0 8px 30px rgba(15,27,45,.12);border-radius:16px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
   #selPanel .hdr{display:flex;align-items:center;justify-content:space-between}
   #selPanel .hdr b{font-size:16px}
   .dims{display:flex;gap:8px}
@@ -92,10 +95,10 @@
   .dims input{width:100%;margin-top:3px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px;font-size:16px}
   .tools{display:flex;gap:8px}
   .tools button{flex:1;background:var(--panel2);border-radius:10px;padding:10px 4px;font-size:14px;font-weight:600}
-  #v3Hint{position:absolute;left:50%;transform:translateX(-50%);top:calc(max(10px,env(safe-area-inset-top)) + 52px);z-index:2;background:rgba(16,24,32,.75);padding:6px 12px;border-radius:10px;font-size:13px;color:#cfd8e0;white-space:nowrap}
+  #v3Hint{position:absolute;left:50%;transform:translateX(-50%);top:calc(max(10px,env(safe-area-inset-top)) + 52px);z-index:2;background:rgba(255,255,255,.9);box-shadow:var(--shadow);padding:6px 12px;border-radius:10px;font-size:13px;color:var(--muted);white-space:nowrap}
 
   dialog{background:var(--panel);color:var(--fg);border:0;border-radius:18px;padding:18px;width:min(92vw,380px)}
-  dialog::backdrop{background:rgba(0,0,0,.6)}
+  dialog::backdrop{background:rgba(15,27,45,.45)}
   dialog h3{margin:0 0 12px}
   dialog label{display:block;font-size:13px;color:var(--muted);margin-bottom:10px}
   dialog input{width:100%;margin-top:4px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:11px;font-size:17px}
@@ -110,11 +113,11 @@
 <div id="home" class="screen">
   <div class="wrap">
     <header>
-      <h1>Room <span>Measure</span></h1>
+      <h1><img src="icon-192.png" alt="">Room <span>Measure</span></h1>
       <button id="unitBtn" class="pill">ft / in</button>
     </header>
     <div id="arNote" class="note hidden"></div>
-    <button id="startAR" class="big">📏 Start measuring</button>
+    <button id="startAR" class="big">Start measuring</button>
     <p class="muted" style="margin:0">Measure distances and wall heights, or tap the corners of a room to make a floor plan. Then lay out furniture in 3D.</p>
     <div class="row">
       <button id="newRect" class="btn">＋ Room by size</button>
@@ -160,7 +163,7 @@
       <div class="stat"><small>Perimeter</small><b id="stPer"></b></div>
       <div class="stat" id="heightStat" style="cursor:pointer"><small>Ceiling ✎</small><b id="stH"></b></div>
     </div>
-    <button id="open3d" class="big" style="padding:18px;font-size:18px">🛋️ 3D room &amp; furniture</button>
+    <button id="open3d" class="big" style="padding:18px;font-size:18px">Open 3D room &amp; furniture</button>
     <div class="row">
       <button id="shareBtn" class="btn">Share image</button>
       <button id="delBtn" class="btn danger">Delete</button>
@@ -325,7 +328,7 @@ let renderer, scene, camera, arGroup, reticle, aimRing, session = null, hitSourc
 let mode = store.get('rm.mode', 'measure');
 const viewerPos = new THREE.Vector3(), viewerDir = new THREE.Vector3();
 let lastHit = null, lastHitFlat = false, tracking = false;
-const COL = { measure: 0xffc928, height: 0xff5c93, plan: 0x3fd5ee, white: 0xffffff };
+const COL = { measure: 0x3b82f6, height: 0xf97316, plan: 0x14b8a6, white: 0xffffff };
 
 // state
 let mFirst = null;        // {p, objs}
@@ -349,10 +352,10 @@ function initAR(){
 
   reticle = new THREE.Mesh(new THREE.RingGeometry(0.035, 0.045, 36).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent:true, opacity:.85 }));
   reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
-  aimRing = new THREE.Mesh(new THREE.RingGeometry(0.02, 0.03, 32).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({ color: 0xffc928, depthTest:false }));
+  aimRing = new THREE.Mesh(new THREE.RingGeometry(0.02, 0.03, 32).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({ color: 0x60a5fa, depthTest:false }));
   aimRing.renderOrder = 5; aimRing.visible = false; scene.add(aimRing);
 
-  preview = { seg: makeSeg(0xffffff, true), label: makeLabel(), seg2: makeSeg(0x3fd5ee, true), label2: makeLabel() };
+  preview = { seg: makeSeg(0xffffff, true), label: makeLabel(), seg2: makeSeg(0x14b8a6, true), label2: makeLabel() };
   hidePreview();
 }
 
@@ -489,19 +492,19 @@ function updatePreview(){
   } else if (mode === 'measure' && measures.length && !mFirst){ txt = measures[measures.length-1].text; }
   else if (mode === 'height' && hBase && targetInfo){
     setSeg(preview.seg, hBase.p, targetInfo.top); const h = targetInfo.top.y - hBase.p.y;
-    setLabel(preview.label, fmtLen(h), mid(hBase.p, targetInfo.top), 'rgba(255,92,147,.95)', '#fff'); txt = fmtLen(h);
+    setLabel(preview.label, fmtLen(h), mid(hBase.p, targetInfo.top), 'rgba(249,115,22,.95)', '#fff'); txt = fmtLen(h);
   } else if (mode === 'height' && !hBase && heights.length){ txt = fmtLen(heights[heights.length-1].h); }
   else if (mode === 'plan' && plan){
     if (plan.closed){
       if (targetInfo){ setSeg(preview.seg, targetInfo.base, targetInfo.top); const h = targetInfo.top.y - targetInfo.base.y;
-        setLabel(preview.label, fmtLen(h), mid(targetInfo.base, targetInfo.top), 'rgba(255,92,147,.95)', '#fff'); txt = 'Ceiling ' + fmtLen(h); }
+        setLabel(preview.label, fmtLen(h), mid(targetInfo.base, targetInfo.top), 'rgba(249,115,22,.95)', '#fff'); txt = 'Ceiling ' + fmtLen(h); }
     } else if (plan.pts.length && target){
       const last = plan.pts[plan.pts.length-1];
       setSeg(preview.seg, last, target); setLabel(preview.label, fmtLen(last.distanceTo(target)), mid(last, target));
       txt = targetInfo?.snap ? 'Close room ✓' : fmtLen(last.distanceTo(target));
       if (plan.pts.length >= 2 && !targetInfo?.snap){
         setSeg(preview.seg2, target, plan.pts[0]);
-        setLabel(preview.label2, fmtLen(target.distanceTo(plan.pts[0])), mid(target, plan.pts[0]), 'rgba(63,213,238,.85)', '#06222a');
+        setLabel(preview.label2, fmtLen(target.distanceTo(plan.pts[0])), mid(target, plan.pts[0]), 'rgba(20,184,166,.9)', '#fff');
       }
     } else if (plan.pts.length) txt = `${plan.pts.length} corner${plan.pts.length>1?'s':''}`;
   }
@@ -544,7 +547,7 @@ function addPoint(){
     if (!mFirst){ mFirst = { p, objs: [makeDot(p, COL.measure)] }; }
     else {
       const seg = makeSeg(COL.measure); setSeg(seg, mFirst.p, p);
-      const d = mFirst.p.distanceTo(p), lab = makeLabel(); setLabel(lab, fmtLen(d), mid(mFirst.p, p), '#ffc928', '#1d1600');
+      const d = mFirst.p.distanceTo(p), lab = makeLabel(); setLabel(lab, fmtLen(d), mid(mFirst.p, p), '#2563eb', '#fff');
       measures.push({ objs: [...mFirst.objs, makeDot(p, COL.measure), seg, lab], text: fmtLen(d) });
       mFirst = null; navigator.vibrate?.(20);
     }
@@ -553,7 +556,7 @@ function addPoint(){
     else if (targetInfo){
       const top = targetInfo.top.clone(), h = top.y - hBase.p.y;
       const seg = makeSeg(COL.height); setSeg(seg, hBase.p, top);
-      const lab = makeLabel(); setLabel(lab, fmtLen(h), mid(hBase.p, top), '#ff5c93', '#fff');
+      const lab = makeLabel(); setLabel(lab, fmtLen(h), mid(hBase.p, top), '#f97316', '#fff');
       heights.push({ objs: [...hBase.objs, makeDot(top, COL.height), seg, lab], h }); lastHeight = h;
       hBase = null; navigator.vibrate?.(20);
     }
@@ -568,7 +571,7 @@ function addPoint(){
     const objs = [makeDot(p, COL.plan)];
     if (plan.pts.length){
       const a = plan.pts[plan.pts.length-1], seg = makeSeg(COL.plan); setSeg(seg, a, p);
-      const lab = makeLabel(); setLabel(lab, fmtLen(a.distanceTo(p)), mid(a, p), '#3fd5ee', '#06222a');
+      const lab = makeLabel(); setLabel(lab, fmtLen(a.distanceTo(p)), mid(a, p), '#14b8a6', '#fff');
       objs.push(seg, lab);
     }
     plan.pts.push(p); plan.objs.push(objs); navigator.vibrate?.(15);
@@ -579,7 +582,7 @@ function addPoint(){
 function closePlan(){
   if (!plan || plan.pts.length < 3) return;
   const a = plan.pts[plan.pts.length-1], b = plan.pts[0], seg = makeSeg(COL.plan); setSeg(seg, a, b);
-  const lab = makeLabel(); setLabel(lab, fmtLen(a.distanceTo(b)), mid(a, b), '#3fd5ee', '#06222a');
+  const lab = makeLabel(); setLabel(lab, fmtLen(a.distanceTo(b)), mid(a, b), '#14b8a6', '#fff');
   plan.closeObjs = [seg, lab]; plan.closed = true; navigator.vibrate?.([20, 40, 20]);
   updateUI();
 }
@@ -684,7 +687,7 @@ function drawPlan(cv, room, opts = {}){
   const W = opts.W || cv.clientWidth, H = opts.H || cv.clientHeight;
   cv.width = W*dpr; cv.height = H*dpr;
   const g = cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
-  g.fillStyle = '#f6f4ef'; g.fillRect(0,0,W,H);
+  g.fillStyle = '#ffffff'; g.fillRect(0,0,W,H);
   const pts = room.points, top = opts.top || 0;
   const xs = pts.map(p=>p[0]), zs = pts.map(p=>p[1]);
   const minx = Math.min(...xs), maxx = Math.max(...xs), minz = Math.min(...zs), maxz = Math.max(...zs);
@@ -703,7 +706,7 @@ function drawPlan(cv, room, opts = {}){
   }
   // floor
   g.beginPath(); pts.forEach((p,i)=>{ const [x,y]=P(p); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath();
-  g.fillStyle = '#fffdf7'; g.fill();
+  g.fillStyle = '#f3f7fd'; g.fill();
   // furniture footprints
   (room.furniture||[]).forEach(f => {
     const [cx, cy] = P([f.x, f.z]); g.save(); g.translate(cx, cy); g.rotate(-f.rot*Math.PI/180);
@@ -724,11 +727,11 @@ function drawPlan(cv, room, opts = {}){
     let ang = Math.atan2(y2-y1, x2-x1); if (ang > Math.PI/2) ang -= Math.PI; if (ang < -Math.PI/2) ang += Math.PI;
     g.save(); g.translate(mx, my); g.rotate(ang);
     const t = fmtLen(L), tw = g.measureText(t).width + 12;
-    g.fillStyle = '#f6f4ef'; g.fillRect(-tw/2, -fs*0.7, tw, fs*1.4);
+    g.fillStyle = '#ffffff'; g.fillRect(-tw/2, -fs*0.7, tw, fs*1.4);
     g.fillStyle = '#1d2733'; g.fillText(t, 0, 1); g.restore();
   });
   // corners
-  pts.forEach(p => { const [x,y] = P(p); g.fillStyle = '#e0a800'; g.beginPath(); g.arc(x,y,Math.max(3,W/200),0,7); g.fill(); });
+  pts.forEach(p => { const [x,y] = P(p); g.fillStyle = '#2563eb'; g.beginPath(); g.arc(x,y,Math.max(3,W/200),0,7); g.fill(); });
   // area
   const [cx, cy] = P(centroid(pts));
   g.fillStyle = 'rgba(29,39,51,.55)'; g.font = `700 ${fs*1.1}px system-ui, sans-serif`;
@@ -803,7 +806,7 @@ function init3D(){
   const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
   r.setPixelRatio(Math.min(2, window.devicePixelRatio)); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
   r.outputColorSpace = THREE.SRGBColorSpace;
-  const sc = new THREE.Scene(); sc.background = new THREE.Color(0x101820);
+  const sc = new THREE.Scene(); sc.background = new THREE.Color(0xeef2f7);
   const cam = new THREE.PerspectiveCamera(50, 1, 0.05, 100);
   const ctr = new OrbitControls(cam, cv); ctr.enableDamping = true; ctr.maxPolarAngle = Math.PI/2 - 0.05; ctr.minDistance = 1; ctr.maxDistance = 80;
   sc.add(new THREE.HemisphereLight(0xffffff, 0x8a7f70, 1.6));
@@ -811,7 +814,7 @@ function init3D(){
   sc.add(sun); sc.add(sun.target);
   V = { r, sc, cam, ctr, sun, roomG: new THREE.Group(), furnG: new THREE.Group(), sel: null, selBox: null, running: false };
   sc.add(V.roomG); sc.add(V.furnG);
-  V.selBox = new THREE.BoxHelper(undefined, 0xffc928); V.selBox.visible = false; sc.add(V.selBox);
+  V.selBox = new THREE.BoxHelper(undefined, 0x2563eb); V.selBox.visible = false; sc.add(V.selBox);
 
   // palette
   const pal = $('#palette');
