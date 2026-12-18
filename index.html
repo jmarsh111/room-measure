@@ -61,6 +61,30 @@
   #gpsDist{font-size:48px;font-weight:800;color:var(--accent);margin:6px 0 10px;font-variant-numeric:tabular-nums}
   .gpsrow{display:flex;justify-content:space-between;padding:8px 2px;border-top:1px solid var(--line);font-size:15px}
   .big:disabled{opacity:.5}
+  /* tilt measure */
+  #tilt{position:fixed;inset:0;background:#000;overflow:hidden;color:#fff;z-index:20}
+  #cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  #tcv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  #tTop{position:absolute;left:0;right:0;top:0;padding:max(10px,env(safe-area-inset-top)) 12px 0;display:flex;flex-direction:column;align-items:center;gap:8px}
+  .trow{display:flex;gap:8px;align-items:center;width:100%;justify-content:center}
+  .tchip{background:rgba(10,16,22,.7);color:#fff;border-radius:999px;padding:9px 14px;font-size:15px;font-weight:600}
+  #tBack{position:absolute;left:12px;width:40px;height:40px;padding:0;font-size:22px}
+  #tModes{display:flex;background:rgba(10,16,22,.7);border-radius:999px;padding:4px;gap:2px}
+  #tModes button{background:transparent;color:#e2e8f0;padding:8px 12px;border-radius:999px;font-size:14px;font-weight:600}
+  #tModes button.on{background:#2563eb;color:#fff}
+  #tRead{background:rgba(10,16,22,.78);border-radius:16px;padding:6px 18px;font-size:34px;font-weight:800;min-width:150px;text-align:center;font-variant-numeric:tabular-nums}
+  #tSub{background:rgba(10,16,22,.6);border-radius:10px;padding:4px 12px;font-size:15px;font-weight:600}
+  #tSub:empty{display:none}
+  #tHint{background:rgba(10,16,22,.55);border-radius:12px;padding:7px 12px;font-size:14px;text-align:center;max-width:92%;line-height:1.35}
+  #tCross{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.4);transition:border-color .2s}
+  #tCross::before,#tCross::after{content:"";position:absolute;background:#fff;left:50%;top:50%}
+  #tCross::before{width:2px;height:14px;margin:-7px 0 0 -1px}
+  #tCross::after{width:14px;height:2px;margin:-1px 0 0 -7px}
+  #tCross.steady{border-color:#22c55e}
+  #tBottom{position:absolute;left:0;right:0;bottom:0;padding:0 18px max(22px,env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:space-between}
+  .tside{background:rgba(10,16,22,.75);color:#fff;border-radius:14px;padding:13px 16px;font-size:15px;font-weight:600;min-width:92px}
+  #tAdd{width:82px;height:82px;border-radius:50%;background:#2563eb;color:#fff;font-size:46px;font-weight:300;line-height:1;box-shadow:0 0 0 5px rgba(255,255,255,.4)}
+  .tph{position:absolute;right:12px;bottom:calc(max(22px,env(safe-area-inset-bottom)) + 100px);font-size:13px}
   .note{background:#fff7e6;border:1px solid #f5d48a;color:#7a4b00;border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.45}
   .muted{color:var(--muted);font-size:14px;line-height:1.45}
   .card{background:var(--panel);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:16px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;width:100%}
@@ -144,9 +168,12 @@
     <section class="tool tool-measure">
       <div class="tool-hd"><span class="tool-ic">
         <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20 20 4"/><circle cx="4" cy="20" r="2" fill="currentColor"/><circle cx="20" cy="4" r="2" fill="currentColor"/><path d="M8 16l1.5 1.5M11 13l1.5 1.5M14 10l1.5 1.5"/></svg></span>
-        <div><h3>Measure</h3><p>A tape measure in your camera. Any two points: straight, diagonal, or wall heights.</p></div></div>
+        <div><h3>Measure</h3><p>Point and tap. Heights of doors, walls, trees and buildings; distances along the ground; diagonals.</p></div></div>
       <button id="startMeasure" class="big">Start measuring</button>
-      <button id="startGps" class="btn">Long distance (GPS) — fields, lots, roads</button>
+      <div class="row">
+        <button id="startGps" class="btn">Long distance (GPS)</button>
+        <button id="startArMeasure" class="btn">AR mode (beta)</button>
+      </div>
     </section>
 
     <section class="tool tool-room">
@@ -186,6 +213,32 @@
     <button id="doneBtn" class="side">Clear</button>
   </div>
   <button id="exitBtn" aria-label="Exit">✕</button>
+</div>
+
+<!-- TILT MEASURE -->
+<div id="tilt" class="hidden">
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="tcv"></canvas>
+  <div id="tTop">
+    <div class="trow">
+      <button id="tBack" class="tchip">‹</button>
+      <div id="tModes">
+        <button data-t="height">Height</button>
+        <button data-t="dist">Distance</button>
+        <button data-t="p2p">Point to point</button>
+      </div>
+    </div>
+    <div id="tRead">—</div>
+    <div id="tSub"></div>
+    <div id="tHint"></div>
+  </div>
+  <div id="tCross"></div>
+  <div id="tBottom">
+    <button id="tUndo" class="tside">Undo</button>
+    <button id="tAdd" aria-label="Mark point">＋</button>
+    <button id="tClear" class="tside">Clear</button>
+  </div>
+  <button id="tPh" class="tchip tph"></button>
 </div>
 
 <!-- GPS -->
@@ -758,12 +811,203 @@ function onSessionEnd(){
   if (pendingRoomId){ const id = pendingRoomId; pendingRoomId = null; openPlan(id); toast('Room saved'); }
   else { show('home'); renderHome(); }
 }
-$('#startMeasure').onclick = () => startAR('measure');
+$('#startArMeasure').onclick = () => startAR('measure');
 $('#startRoom').onclick = () => startAR('room');
 
 /* =========================================================
    FLOOR PLAN SCREEN
    ========================================================= */
+/* =========================================================
+   TILT MEASURE (camera + motion sensors, stand in one spot)
+   ========================================================= */
+const T = {
+  mode: store.get('rm.tmode', 'height'),
+  h: store.get('rm.eyeH', 1.35),          // phone height above the ground, meters
+  dirs: [], dir: null, steady: false,
+  base: null, heights: [],                // height mode
+  dists: [],                              // distance mode
+  pts: [],                                // point-to-point: [{x,y,z,lifted}]
+  lastCal: null,                          // {k} for calibration: height = h * k
+  stream: null, raf: 0, on: false, orientOK: false
+};
+const DEG = Math.PI/180;
+function orientToDir(a, b, g){
+  a*=DEG; b*=DEG; g*=DEG;
+  const cA=Math.cos(a), sA=Math.sin(a), cB=Math.cos(b), sB=Math.sin(b), cG=Math.cos(g), sG=Math.sin(g);
+  const m11=cA*cG-sA*sB*sG, m12=-cB*sA, m13=cA*sG+cG*sA*sB;
+  const m21=cG*sA+cA*sB*sG, m22=cA*cB, m23=sA*sG-cA*cG*sB;
+  const m31=-cB*sG, m32=sB, m33=cB*cG;
+  // world: x east-ish, y north-ish (relative), z up. Camera looks out the back (-Z of device).
+  return { d:[-m13,-m23,-m33], X:[m11,m21,m31], Y:[m12,m22,m32], Z:[m13,m23,m33] };
+}
+function onOrient(e){
+  if (e.beta == null) return;
+  T.orientOK = true;
+  const o = orientToDir(e.alpha || 0, e.beta, e.gamma || 0);
+  T.dirs.push({ o, t: performance.now() }); if (T.dirs.length > 30) T.dirs.shift();
+}
+function avgOrient(ms = 250){
+  const now = performance.now(), r = T.dirs.filter(s => now - s.t < ms);
+  const use = r.length ? r : T.dirs.slice(-1); if (!use.length) return null;
+  const avg = k => { const v=[0,0,0]; use.forEach(s=>{ v[0]+=s.o[k][0]; v[1]+=s.o[k][1]; v[2]+=s.o[k][2]; }); const n=Math.hypot(...v)||1; return v.map(x=>x/n); };
+  const d = avg('d');
+  // steadiness: max angle between samples in last 400 ms
+  let maxA = 0; const rr = T.dirs.filter(s => now - s.t < 400);
+  rr.forEach(s => { const c = s.o.d[0]*d[0]+s.o.d[1]*d[1]+s.o.d[2]*d[2]; maxA = Math.max(maxA, Math.acos(Math.min(1, c))); });
+  return { d, X: avg('X'), Y: avg('Y'), Z: avg('Z'), steady: rr.length > 3 && maxA < 0.6*DEG };
+}
+const elev = d => Math.asin(Math.max(-1, Math.min(1, d[2])));
+function groundAt(d){              // where the aim ray meets the ground; eye at (0,0,h)
+  if (d[2] > -0.015) return null;
+  const t = T.h / -d[2]; if (t > 500) return null;
+  return { x: t*d[0], y: t*d[1], z: 0 };
+}
+const hdist = p => Math.hypot(p.x, p.y);
+function liftAbove(p, d){ return T.h + hdist(p) * Math.tan(elev(d)); }   // height of aim point straight above ground point p
+const dist3 = (a, b) => Math.hypot(a.x-b.x, a.y-b.y, a.z-b.z);
+const parts3 = (a, b) => { const v = Math.abs(b.z-a.z), h = Math.hypot(a.x-b.x, a.y-b.y); return v > 0.05 && h > 0.05 ? `↔ ${fmtLen(h)}   ↕ ${fmtLen(v)}` : ''; };
+
+function tSetMode(m){
+  T.mode = m; store.set('rm.tmode', m);
+  document.querySelectorAll('#tModes button').forEach(b => b.classList.toggle('on', b.dataset.t === m));
+  T.base = null;
+}
+document.querySelectorAll('#tModes button').forEach(b => b.onclick = () => tSetMode(b.dataset.t));
+
+function tPhLabel(){ $('#tPh').textContent = `Phone height ${fmtLen(T.h)} ✎`; }
+
+async function tiltOpen(){
+  $('#tilt').classList.remove('hidden'); tSetMode(T.mode); tPhLabel();
+  $('#tRead').textContent = '—'; $('#tSub').textContent = ''; $('#tHint').textContent = 'Starting camera…';
+  try { screen.orientation?.lock?.('portrait').catch(()=>{}); } catch(e){}
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission();
+  } catch(e){}
+  window.addEventListener('deviceorientation', onOrient);
+  try {
+    T.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    $('#cam').srcObject = T.stream; await $('#cam').play().catch(()=>{});
+  } catch(e){
+    $('#tHint').textContent = 'Camera blocked: allow camera access for this site in Chrome. You can still aim using the crosshair.';
+  }
+  T.on = true; T.raf = requestAnimationFrame(tFrame);
+  setTimeout(() => { if (!T.orientOK) $('#tHint').textContent = 'No motion sensor data. This needs a phone (not a computer), in Chrome.'; }, 2500);
+}
+function tiltClose(){
+  T.on = false; cancelAnimationFrame(T.raf);
+  window.removeEventListener('deviceorientation', onOrient);
+  T.stream?.getTracks().forEach(t => t.stop()); T.stream = null;
+  $('#tilt').classList.add('hidden'); show('home'); renderHome();
+}
+
+function tHintText(cur){
+  if (!T.orientOK) return $('#tHint').textContent;
+  if (T.mode === 'height') return T.base ? 'Now tilt up to the very top and tap ＋' : 'Aim at the spot where it meets the ground (bottom of the door, wall, tree…) and tap ＋';
+  if (T.mode === 'dist') return 'Aim at a spot on the ground and tap ＋ to measure how far it is from you';
+  if (!T.pts.length) return 'Aim at the first point on the ground and tap ＋';
+  return 'Aim at the next ground point and tap ＋ — or aim up and tap ＋ to raise the last point (door top, window…)';
+}
+
+function tCompute(o){
+  // returns {read, sub, preview} for current aim
+  const d = o.d, g = groundAt(d), e = elev(d);
+  let read = '—', sub = '', prev = null;
+  if (T.mode === 'height'){
+    if (!T.base){ if (g){ read = fmtLen(hdist(g)); sub = 'away from you'; } else { read = '—'; sub = 'aim lower, at the ground'; } }
+    else { const z = Math.max(0, liftAbove(T.base, d)); read = fmtLen(z); sub = `base is ${fmtLen(hdist(T.base))} away`; prev = { a: T.base, b: { ...T.base, z } }; }
+  } else if (T.mode === 'dist'){
+    if (g){ read = fmtLen(hdist(g)); sub = 'from where you stand'; } else { sub = 'aim lower, at the ground'; }
+  } else {
+    const last = T.pts[T.pts.length-1];
+    if (!last){ if (g){ read = fmtLen(hdist(g)); sub = 'away from you'; } }
+    else if (g && e < -1.5*DEG){ const b = g; read = fmtLen(dist3(last, b)); sub = parts3(last, b); prev = { a: last, b }; }
+    else { const z = liftAbove(last, d); const b = { ...last, z: Math.max(0, z) };
+      const prevPt = T.pts[T.pts.length-2];
+      if (prevPt){ read = fmtLen(dist3(prevPt, b)); sub = '↑ raise last point · ' + (parts3(prevPt, b) || ''); prev = { a: prevPt, b, lift: last }; }
+      else { read = fmtLen(b.z); sub = '↑ height above first point'; prev = { a: last, b }; } }
+  }
+  return { read, sub, prev, g };
+}
+
+function tFrame(){
+  if (!T.on) return;
+  T.raf = requestAnimationFrame(tFrame);
+  const o = avgOrient(); const cv = $('#tcv');
+  const W = cv.clientWidth, H = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (cv.width !== W*dpr) { cv.width = W*dpr; cv.height = H*dpr; }
+  const g = cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
+  if (!o) return;
+  T.cur = o;
+  $('#tCross').classList.toggle('steady', o.steady);
+  const r = tCompute(o);
+  $('#tRead').textContent = r.read; $('#tSub').textContent = r.sub; $('#tHint').textContent = tHintText();
+  // projection (approximate; measurement itself only uses the crosshair)
+  const vid = $('#cam'), vw = vid.videoWidth || 1080, vh = vid.videoHeight || 1920;
+  const long = Math.max(vw, vh), s = Math.max(W / (vw < vh ? vw : vh), H / (vw < vh ? vh : vw));
+  const f = (long/2) / Math.tan(32*DEG) * s;
+  const P = p => { const v = [p.x, p.y, p.z - T.h];
+    const cx = v[0]*o.X[0]+v[1]*o.X[1]+v[2]*o.X[2], cy = v[0]*o.Y[0]+v[1]*o.Y[1]+v[2]*o.Y[2], cz = v[0]*o.Z[0]+v[1]*o.Z[1]+v[2]*o.Z[2];
+    if (-cz < 0.05) return null; return [W/2 + f*cx/-cz, H/2 - f*cy/-cz]; };
+  const line = (a, b, col, w = 4, dash) => { const A = P(a), B = P(b); if (!A || !B) return;
+    g.save(); g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'round'; if (dash) g.setLineDash([10, 8]);
+    g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 4; g.beginPath(); g.moveTo(...A); g.lineTo(...B); g.stroke(); g.restore(); };
+  const dot = (p, col) => { const A = P(p); if (!A) return; g.fillStyle = '#fff'; g.beginPath(); g.arc(A[0], A[1], 8, 0, 7); g.fill(); g.fillStyle = col; g.beginPath(); g.arc(A[0], A[1], 5.5, 0, 7); g.fill(); };
+  const label = (a, b, text, col) => { const A = P(a), B = P(b); if (!A || !B) return; const x = (A[0]+B[0])/2, y = (A[1]+B[1])/2;
+    g.font = '700 16px Inter, system-ui, sans-serif'; const w = g.measureText(text).width + 18;
+    g.fillStyle = col; g.beginPath(); g.roundRect(x - w/2, y - 15, w, 30, 15); g.fill(); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, x, y + 1); };
+  const BLUE = '#2563eb', ORANGE = '#f97316';
+  // saved items
+  if (T.mode === 'height') T.heights.forEach(m => { line(m.a, m.b, ORANGE); dot(m.a, ORANGE); dot(m.b, ORANGE); label(m.a, m.b, fmtLen(m.b.z), ORANGE); });
+  if (T.mode === 'dist') T.dists.forEach(p => { const me = { x: 0, y: 0, z: 0 }; line(me, p, BLUE, 3, true); dot(p, BLUE); label({ x: p.x*.5, y: p.y*.5, z: 0 }, { x: p.x*.5, y: p.y*.5, z: 0 }, fmtLen(hdist(p)), BLUE); });
+  if (T.mode === 'p2p') for (let i = 1; i < T.pts.length; i++){ const a = T.pts[i-1], b = T.pts[i]; line(a, b, BLUE); label(a, b, fmtLen(dist3(a, b)), BLUE); }
+  if (T.mode === 'p2p') T.pts.forEach(p => { if (p.lifted) line({ ...p, z: 0 }, p, 'rgba(255,255,255,.6)', 2, true); dot(p, BLUE); });
+  if (T.base) dot(T.base, ORANGE);
+  if (r.prev){ const col = T.mode === 'height' ? ORANGE : BLUE;
+    if (r.prev.lift) line({ ...r.prev.lift, z: 0 }, r.prev.b, 'rgba(255,255,255,.6)', 2, true);
+    line(r.prev.a, r.prev.b, 'rgba(255,255,255,.9)', 3, true); }
+}
+
+function tAdd(){
+  const o = avgOrient(350); if (!o){ toast('No motion sensor data yet'); return; }
+  if (!o.steady) toast('Tip: hold still for a moment before tapping');
+  const d = o.d, g = groundAt(d), e = elev(d);
+  if (T.mode === 'height'){
+    if (!T.base){ if (!g){ toast('Aim lower — at the ground'); return; } T.base = g; T.baseE = e; }
+    else { const z = liftAbove(T.base, d); if (z <= 0.02){ toast('Tilt up to the top first'); return; }
+      T.heights.push({ a: T.base, b: { ...T.base, z } });
+      T.lastCal = { k: 1 + Math.tan(e) / Math.tan(-T.baseE), z };
+      T.base = null; navigator.vibrate?.([20, 40, 20]); }
+  } else if (T.mode === 'dist'){
+    if (!g){ toast('Aim lower — at the ground'); return; } T.dists.push(g); navigator.vibrate?.(20);
+  } else {
+    const last = T.pts[T.pts.length-1];
+    if (g && (e < -1.5*DEG || !last)){ T.pts.push({ ...g, lifted: false }); }
+    else if (last){ const z = liftAbove(last, d); if (z < 0) { toast('Aim higher to raise the point'); return; } last.z = z; last.lifted = true; }
+    else { toast('Aim at the ground for the first point'); return; }
+    navigator.vibrate?.(20);
+  }
+}
+function tUndo(){
+  if (T.mode === 'height'){ if (T.base) T.base = null; else T.heights.pop(); }
+  else if (T.mode === 'dist') T.dists.pop();
+  else { const l = T.pts[T.pts.length-1]; if (l?.lifted){ l.z = 0; l.lifted = false; } else T.pts.pop(); }
+}
+function tClear(){ if (T.mode === 'height'){ T.base = null; T.heights = []; } else if (T.mode === 'dist') T.dists = []; else T.pts = []; }
+
+$('#tAdd').onclick = tAdd; $('#tUndo').onclick = tUndo; $('#tClear').onclick = tClear; $('#tBack').onclick = tiltClose;
+$('#tPh').onclick = () => {
+  const cal = T.lastCal ? `\n\nOr type the REAL height of the last thing you measured (it read ${fmtLen(T.lastCal.z)}) followed by "real", e.g. "${units==='metric'?'2.03':'80'} real", and I'll calibrate.` : '\n\nTip: measure a door with Height, then come back here to calibrate with its real height.';
+  const v = prompt(`How high do you hold the phone, in ${units==='metric'?'meters (e.g. 1.35)':'inches (e.g. 53)'}?${cal}`, units==='metric' ? T.h.toFixed(2) : (T.h/0.0254).toFixed(0));
+  if (!v) return;
+  const num = parseFloat(v); if (!(num > 0)) return;
+  const m = units === 'metric' ? num : num * 0.0254;
+  if (/real/i.test(v) && T.lastCal){ T.h = m / T.lastCal.k; toast(`Calibrated: phone height ${fmtLen(T.h)}`); }
+  else if (m > 0.3 && m < 3) T.h = m;
+  else { toast('That height looks off'); return; }
+  store.set('rm.eyeH', T.h); tPhLabel();
+};
+$('#startMeasure').onclick = tiltOpen;
+
 /* =========================================================
    GPS LONG DISTANCE
    ========================================================= */
@@ -1100,7 +1344,7 @@ $('#v3Back').onclick = close3D;
 
 window.addEventListener('resize', () => { if (!$('#plan').classList.contains('hidden') && cur) drawPlan($('#planCanvas'), cur); });
 
-$('#ver').textContent = 'Version 3.2 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
+$('#ver').textContent = 'Version 4.0 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
 renderHome();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
