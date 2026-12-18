@@ -1,0 +1,962 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Room Measure</title>
+<meta name="theme-color" content="#101820">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  :root{
+    --bg:#101820; --panel:#18232e; --panel2:#213040; --line:#2c3d4f; --fg:#eef2f5; --muted:#8fa0b1;
+    --accent:#ffc928; --accent-ink:#1d1600; --cyan:#3fd5ee; --pink:#ff5c93; --bad:#ff5a4f;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--fg);font-family:var(--sans);-webkit-user-select:none;user-select:none;overflow:hidden}
+  button{font:inherit;color:inherit;border:0;cursor:pointer}
+  .hidden{display:none !important}
+  .screen{position:fixed;inset:0;display:flex;flex-direction:column;
+    padding:max(14px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom));overflow-y:auto}
+  .wrap{max-width:560px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  h1{font-size:22px;margin:0;letter-spacing:.01em}
+  h1 span{color:var(--accent)}
+  h2{font-size:13px;margin:10px 0 0;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:600}
+  .pill{background:var(--panel2);border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600}
+  .big{background:var(--accent);color:var(--accent-ink);border-radius:18px;padding:22px;font-size:20px;font-weight:700;
+    display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 6px 24px rgba(255,201,40,.18)}
+  .row{display:flex;gap:10px}
+  .row>button{flex:1}
+  .btn{background:var(--panel2);border-radius:14px;padding:14px 12px;font-size:15px;font-weight:600}
+  .btn.danger{color:var(--bad)}
+  .note{background:#2a2312;border:1px solid #5b4a14;color:#ffe08a;border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.45}
+  .muted{color:var(--muted);font-size:14px;line-height:1.45}
+  .card{background:var(--panel);border-radius:16px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;width:100%}
+  .card b{display:block;font-size:16px}
+  .card small{color:var(--muted);font-size:13px}
+  .card .go{color:var(--accent);font-size:22px}
+  .empty{color:var(--muted);font-size:14px;padding:6px 2px}
+
+  /* AR overlay */
+  #overlay{position:fixed;inset:0;pointer-events:none;font-family:var(--sans);color:#fff}
+  #overlay button{pointer-events:auto}
+  #arTop{position:absolute;left:0;right:0;top:0;padding:max(12px,env(safe-area-inset-top)) 12px 0;display:flex;flex-direction:column;align-items:center;gap:10px}
+  #modes{display:flex;background:rgba(10,16,22,.72);border-radius:999px;padding:4px;gap:2px}
+  #modes button{background:transparent;color:#cfd8e0;padding:9px 14px;border-radius:999px;font-size:14px;font-weight:600}
+  #modes button.on{background:var(--accent);color:var(--accent-ink)}
+  #readout{background:rgba(10,16,22,.78);border-radius:16px;padding:8px 18px;font-size:30px;font-weight:800;min-width:140px;text-align:center;font-variant-numeric:tabular-nums}
+  #hint{background:rgba(10,16,22,.6);border-radius:12px;padding:7px 12px;font-size:14px;text-align:center;max-width:92%;line-height:1.35}
+  #cross{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+  #cross::after{content:"";position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;background:#fff;border-radius:50%}
+  #arBottom{position:absolute;left:0;right:0;bottom:0;padding:0 18px max(22px,env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:space-between}
+  #arBottom .side{background:rgba(10,16,22,.75);border-radius:14px;padding:13px 16px;font-size:15px;font-weight:600;min-width:92px}
+  #arBottom .side:disabled{opacity:.4}
+  #addBtn{width:82px;height:82px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-size:46px;font-weight:300;line-height:1;
+    box-shadow:0 0 0 5px rgba(255,255,255,.35)}
+  #exitBtn{position:absolute;right:12px;top:max(12px,env(safe-area-inset-top));width:40px;height:40px;border-radius:50%;background:rgba(10,16,22,.75);font-size:18px}
+  #toast{position:fixed;left:50%;bottom:130px;transform:translateX(-50%);background:rgba(10,16,22,.9);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:50;pointer-events:none;transition:opacity .3s;opacity:0;max-width:86%;text-align:center}
+  #toast.show{opacity:1}
+  #arCanvas{position:fixed;inset:0;z-index:-1;visibility:hidden}
+
+  /* plan */
+  #planCanvas{width:100%;height:52vh;background:#f6f4ef;border-radius:16px;touch-action:none}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .stat{background:var(--panel);border-radius:14px;padding:10px 12px}
+  .stat small{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+  .stat b{font-size:17px}
+  .walls{background:var(--panel);border-radius:14px;padding:6px 14px;font-size:14px}
+  .walls div{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)}
+  .walls div:last-child{border:0}
+  .back{background:var(--panel2);border-radius:12px;padding:9px 13px;font-size:15px;font-weight:600}
+
+  /* 3D */
+  #view3d{padding:0}
+  #v3Top{position:absolute;left:0;right:0;top:0;padding:max(10px,env(safe-area-inset-top)) 12px 8px;display:flex;align-items:center;gap:8px;z-index:2;
+    background:linear-gradient(rgba(16,24,32,.95),rgba(16,24,32,0))}
+  #v3Top .title{flex:1;font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #v3Canvas{position:absolute;inset:0;touch-action:none}
+  #v3Bottom{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:8px 0 max(10px,env(safe-area-inset-bottom));background:linear-gradient(rgba(16,24,32,0),rgba(16,24,32,.96) 30%)}
+  #palette{display:flex;gap:8px;overflow-x:auto;padding:4px 12px 2px;scrollbar-width:none}
+  #palette::-webkit-scrollbar{display:none}
+  #palette button{flex:none;background:var(--panel2);border-radius:12px;padding:10px 12px;font-size:14px;font-weight:600;white-space:nowrap}
+  #selPanel{margin:0 12px 8px;background:var(--panel);border-radius:16px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+  #selPanel .hdr{display:flex;align-items:center;justify-content:space-between}
+  #selPanel .hdr b{font-size:16px}
+  .dims{display:flex;gap:8px}
+  .dims label{flex:1;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+  .dims input{width:100%;margin-top:3px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px;font-size:16px}
+  .tools{display:flex;gap:8px}
+  .tools button{flex:1;background:var(--panel2);border-radius:10px;padding:10px 4px;font-size:14px;font-weight:600}
+  #v3Hint{position:absolute;left:50%;transform:translateX(-50%);top:calc(max(10px,env(safe-area-inset-top)) + 52px);z-index:2;background:rgba(16,24,32,.75);padding:6px 12px;border-radius:10px;font-size:13px;color:#cfd8e0;white-space:nowrap}
+
+  dialog{background:var(--panel);color:var(--fg);border:0;border-radius:18px;padding:18px;width:min(92vw,380px)}
+  dialog::backdrop{background:rgba(0,0,0,.6)}
+  dialog h3{margin:0 0 12px}
+  dialog label{display:block;font-size:13px;color:var(--muted);margin-bottom:10px}
+  dialog input{width:100%;margin-top:4px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:11px;font-size:17px}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+
+<!-- HOME -->
+<div id="home" class="screen">
+  <div class="wrap">
+    <header>
+      <h1>Room <span>Measure</span></h1>
+      <button id="unitBtn" class="pill">ft / in</button>
+    </header>
+    <div id="arNote" class="note hidden"></div>
+    <button id="startAR" class="big">📏 Start measuring</button>
+    <p class="muted" style="margin:0">Measure distances and wall heights, or tap the corners of a room to make a floor plan. Then lay out furniture in 3D.</p>
+    <div class="row">
+      <button id="newRect" class="btn">＋ Room by size</button>
+      <button id="sampleBtn" class="btn">Try a sample room</button>
+    </div>
+    <h2>Saved rooms</h2>
+    <div id="roomList" class="wrap" style="gap:10px"></div>
+    <p class="muted" style="font-size:13px">Tips: good light helps. Move the phone slowly side to side until the floor is found. Plain, shiny or very dark floors are harder to track.</p>
+  </div>
+</div>
+
+<!-- AR OVERLAY -->
+<div id="overlay" class="hidden">
+  <div id="arTop">
+    <div id="modes">
+      <button data-mode="measure">Measure</button>
+      <button data-mode="height">Height</button>
+      <button data-mode="plan">Floor plan</button>
+    </div>
+    <div id="readout">—</div>
+    <div id="hint">Point at the floor and move your phone slowly</div>
+  </div>
+  <div id="cross"></div>
+  <div id="arBottom">
+    <button id="undoBtn" class="side">Undo</button>
+    <button id="addBtn" aria-label="Add point">＋</button>
+    <button id="doneBtn" class="side">Clear</button>
+  </div>
+  <button id="exitBtn" aria-label="Exit">✕</button>
+</div>
+
+<!-- PLAN -->
+<div id="plan" class="screen hidden">
+  <div class="wrap">
+    <header>
+      <button class="back" id="planBack">‹ Rooms</button>
+      <b id="planName" style="flex:1;text-align:center;font-size:17px"></b>
+      <button class="pill" id="renameBtn">Rename</button>
+    </header>
+    <canvas id="planCanvas"></canvas>
+    <div class="stats">
+      <div class="stat"><small>Area</small><b id="stArea"></b></div>
+      <div class="stat"><small>Perimeter</small><b id="stPer"></b></div>
+      <div class="stat" id="heightStat" style="cursor:pointer"><small>Ceiling ✎</small><b id="stH"></b></div>
+    </div>
+    <button id="open3d" class="big" style="padding:18px;font-size:18px">🛋️ 3D room &amp; furniture</button>
+    <div class="row">
+      <button id="shareBtn" class="btn">Share image</button>
+      <button id="delBtn" class="btn danger">Delete</button>
+    </div>
+    <h2>Walls</h2>
+    <div id="wallList" class="walls"></div>
+  </div>
+</div>
+
+<!-- 3D -->
+<div id="view3d" class="screen hidden">
+  <canvas id="v3Canvas"></canvas>
+  <div id="v3Top">
+    <button class="back" id="v3Back">‹ Plan</button>
+    <div class="title" id="v3Title"></div>
+    <button class="pill" id="viewBtn">Top view</button>
+  </div>
+  <div id="v3Hint">Drag furniture to move it · pinch to zoom</div>
+  <div id="v3Bottom">
+    <div id="selPanel" class="hidden">
+      <div class="hdr"><b id="selName"></b><small class="muted" id="selUnit"></small></div>
+      <div class="dims">
+        <label>Width<input id="dW" type="number" inputmode="decimal"></label>
+        <label>Depth<input id="dD" type="number" inputmode="decimal"></label>
+        <label>Height<input id="dH" type="number" inputmode="decimal"></label>
+      </div>
+      <div class="tools">
+        <button id="rotL">⟲ 15°</button>
+        <button id="rot90">↻ 90°</button>
+        <button id="dupBtn">Copy</button>
+        <button id="rmBtn" style="color:var(--bad)">Remove</button>
+      </div>
+    </div>
+    <div id="palette"></div>
+  </div>
+</div>
+
+<dialog id="rectDlg">
+  <form method="dialog">
+    <h3>New room by size</h3>
+    <label>Name<input id="rName" value="Living room"></label>
+    <label id="rLenL">Length<input id="rLen" type="number" inputmode="decimal" step="any"></label>
+    <label id="rWidL">Width<input id="rWid" type="number" inputmode="decimal" step="any"></label>
+    <label id="rHL">Ceiling height<input id="rH" type="number" inputmode="decimal" step="any"></label>
+    <div class="row" style="margin-top:6px">
+      <button value="cancel" class="btn">Cancel</button>
+      <button value="ok" class="btn" style="background:var(--accent);color:var(--accent-ink)">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast"></div>
+<canvas id="arCanvas"></canvas>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const $ = s => document.querySelector(s);
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+let units = store.get('rm.units', 'imperial');
+let rooms = store.get('rm.rooms', []);
+const saveRooms = () => store.set('rm.rooms', rooms);
+const DEFAULT_H = 2.44;
+
+/* ---------- formatting ---------- */
+function fmtLen(m){
+  if (m == null || isNaN(m)) return '—';
+  if (units === 'metric') return m < 1 ? (m*100).toFixed(1) + ' cm' : m.toFixed(2) + ' m';
+  const q = Math.round(m / 0.0254 * 4) / 4;
+  const ft = Math.floor(q / 12 + 1e-9), inch = q - ft*12;
+  const whole = Math.floor(inch + 1e-9), frac = Math.round((inch - whole)*4)/4;
+  const fr = {0.25:'¼', 0.5:'½', 0.75:'¾'}[frac] || '';
+  const s = (whole || !fr ? String(whole) : '') + fr + '"';
+  return ft ? `${ft}' ${s}` : s;
+}
+const fmtArea = m2 => units === 'metric' ? m2.toFixed(1) + ' m²' : Math.round(m2 * 10.7639) + ' sq ft';
+const smallUnit = () => units === 'metric' ? 0.01 : 0.0254;   // cm or inches
+const smallName = () => units === 'metric' ? 'cm' : 'in';
+const bigUnit = () => units === 'metric' ? 1 : 0.3048;          // m or ft
+const bigName = () => units === 'metric' ? 'm' : 'ft';
+
+let toastT;
+function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
+
+function show(id){ for (const s of ['home','plan','view3d']) $('#'+s).classList.toggle('hidden', s !== id); }
+
+/* ---------- geometry helpers ---------- */
+function polyArea(p){ let a = 0; for (let i=0;i<p.length;i++){ const [x1,z1]=p[i], [x2,z2]=p[(i+1)%p.length]; a += x1*z2 - x2*z1; } return a/2; }
+function perimeter(p){ let s=0; for (let i=0;i<p.length;i++){ const [x1,z1]=p[i],[x2,z2]=p[(i+1)%p.length]; s+=Math.hypot(x2-x1,z2-z1);} return s; }
+function centroid(p){ let x=0,z=0; p.forEach(q=>{x+=q[0];z+=q[1];}); return [x/p.length, z/p.length]; }
+
+/* ---------- home ---------- */
+function renderHome(){
+  $('#unitBtn').textContent = units === 'metric' ? 'm / cm' : 'ft / in';
+  const list = $('#roomList'); list.innerHTML = '';
+  if (!rooms.length){ list.innerHTML = '<div class="empty">No rooms yet. Start measuring, or try the sample room.</div>'; return; }
+  [...rooms].sort((a,b)=>b.created-a.created).forEach(r => {
+    const b = document.createElement('button'); b.className = 'card';
+    const d = new Date(r.created).toLocaleDateString();
+    b.innerHTML = `<div><b></b><small>${fmtArea(Math.abs(polyArea(r.points)))} · ${r.furniture?.length||0} items · ${d}</small></div><span class="go">›</span>`;
+    b.querySelector('b').textContent = r.name;
+    b.onclick = () => openPlan(r.id);
+    list.appendChild(b);
+  });
+}
+$('#unitBtn').onclick = () => { units = units === 'metric' ? 'imperial' : 'metric'; store.set('rm.units', units); renderHome(); };
+
+let arSupported = false;
+(async () => {
+  try { arSupported = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-ar')); } catch(e){}
+  if (!arSupported){
+    const n = $('#arNote');
+    n.innerHTML = 'Camera measuring isn’t available here. It needs <b>Chrome on an Android phone</b> with <b>Google Play Services for AR</b> installed (free in the Play Store). You can still make rooms by size and plan furniture in 3D.';
+    n.classList.remove('hidden');
+  }
+})();
+
+function newRoom(name, points, height, furniture=[]){
+  const r = { id: Date.now().toString(36) + Math.random().toString(36).slice(2,6), name, points, height, furniture, created: Date.now() };
+  rooms.push(r); saveRooms(); return r;
+}
+
+$('#sampleBtn').onclick = () => {
+  const r = newRoom('Sample living room', [[0,0],[5.2,0],[5.2,3.0],[3.6,3.0],[3.6,4.2],[0,4.2]], 2.44, [
+    {id:'a',type:'sofa',x:1.8,z:3.55,rot:180,...CATALOG.sofa.size},
+    {id:'b',type:'tvstand',x:1.8,z:0.3,rot:0,...CATALOG.tvstand.size},
+    {id:'c',type:'tv65',x:1.8,z:0.3,rot:0,...CATALOG.tv65.size},
+    {id:'d',type:'coffee',x:1.8,z:2.4,rot:0,...CATALOG.coffee.size},
+    {id:'e',type:'rug',x:1.8,z:2.4,rot:0,...CATALOG.rug.size},
+    {id:'f',type:'armchair',x:4.3,z:1.6,rot:-90,...CATALOG.armchair.size},
+  ]);
+  openPlan(r.id);
+};
+
+$('#newRect').onclick = () => {
+  const u = bigName();
+  $('#rLenL').firstChild.textContent = `Length (${u})`;
+  $('#rWidL').firstChild.textContent = `Width (${u})`;
+  $('#rHL').firstChild.textContent = `Ceiling height (${u})`;
+  $('#rLen').value = units==='metric' ? 4.5 : 15;
+  $('#rWid').value = units==='metric' ? 3.6 : 12;
+  $('#rH').value = units==='metric' ? 2.44 : 8;
+  $('#rectDlg').returnValue = '';
+  $('#rectDlg').showModal();
+};
+$('#rectDlg').addEventListener('close', () => {
+  if ($('#rectDlg').returnValue !== 'ok') return;
+  const L = parseFloat($('#rLen').value)*bigUnit(), W = parseFloat($('#rWid').value)*bigUnit(), H = parseFloat($('#rH').value)*bigUnit();
+  if (!(L>0 && W>0)) { toast('Enter a length and width'); return; }
+  const r = newRoom($('#rName').value.trim() || 'Room', [[0,0],[L,0],[L,W],[0,W]], H>0 ? H : DEFAULT_H);
+  openPlan(r.id);
+});
+
+/* =========================================================
+   AR MEASURING
+   ========================================================= */
+let renderer, scene, camera, arGroup, reticle, aimRing, session = null, hitSource = null, xrRef = null;
+let mode = store.get('rm.mode', 'measure');
+const viewerPos = new THREE.Vector3(), viewerDir = new THREE.Vector3();
+let lastHit = null, lastHitFlat = false, tracking = false;
+const COL = { measure: 0xffc928, height: 0xff5c93, plan: 0x3fd5ee, white: 0xffffff };
+
+// state
+let mFirst = null;        // {p, objs}
+let measures = [];        // [{objs}]
+let hBase = null;         // {p, objs}
+let heights = [];         // [{objs, h}]
+let lastHeight = null;
+let plan = null;          // {pts:[Vector3], objs:[[...]...], floorY, closed, closeObjs}
+let preview = null;       // {seg, label, seg2, label2}
+let target = null;        // current Vector3 aimed point (mode dependent)
+let targetInfo = null;    // extra
+
+function initAR(){
+  renderer = new THREE.WebGLRenderer({ canvas: $('#arCanvas'), antialias: true, alpha: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.xr.enabled = true;
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(70, window.innerWidth/window.innerHeight, 0.01, 50);
+  arGroup = new THREE.Group(); scene.add(arGroup);
+
+  reticle = new THREE.Mesh(new THREE.RingGeometry(0.035, 0.045, 36).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent:true, opacity:.85 }));
+  reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
+  aimRing = new THREE.Mesh(new THREE.RingGeometry(0.02, 0.03, 32).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({ color: 0xffc928, depthTest:false }));
+  aimRing.renderOrder = 5; aimRing.visible = false; scene.add(aimRing);
+
+  preview = { seg: makeSeg(0xffffff, true), label: makeLabel(), seg2: makeSeg(0x3fd5ee, true), label2: makeLabel() };
+  hidePreview();
+}
+
+function makeDot(p, color){
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.012, 16, 12), new THREE.MeshBasicMaterial({ color }));
+  m.position.copy(p); arGroup.add(m); return m;
+}
+function makeSeg(color, dashed){
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 1, 8), new THREE.MeshBasicMaterial({ color, transparent: !!dashed, opacity: dashed ? .75 : 1 }));
+  arGroup.add(m); return m;
+}
+const UP = new THREE.Vector3(0,1,0);
+function setSeg(m, a, b){
+  const d = new THREE.Vector3().subVectors(b, a); const L = d.length();
+  m.visible = L > 1e-4; if (!m.visible) return;
+  m.position.copy(a).addScaledVector(d, 0.5);
+  m.scale.set(1, L, 1);
+  m.quaternion.setFromUnitVectors(UP, d.divideScalar(L));
+}
+function makeLabel(){
+  const c = document.createElement('canvas'); c.width = 320; c.height = 110;
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true });
+  const s = new THREE.Sprite(mat); s.scale.set(0.2, 0.06875, 1); s.renderOrder = 10;
+  s.userData = { c, tex, text: '' }; arGroup.add(s); return s;
+}
+function setLabel(s, text, pos, bg = 'rgba(255,255,255,.94)', fg = '#111'){
+  if (s.userData.text !== text + bg){
+    const { c, tex } = s.userData, g = c.getContext('2d');
+    g.clearRect(0, 0, c.width, c.height);
+    g.font = 'bold 52px system-ui, -apple-system, Roboto, sans-serif';
+    const w = Math.min(c.width - 4, g.measureText(text).width + 40);
+    g.fillStyle = bg; g.beginPath(); g.roundRect((c.width - w)/2, 14, w, 82, 22); g.fill();
+    g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, c.width/2, 57, c.width - 30);
+    tex.needsUpdate = true; s.userData.text = text + bg;
+  }
+  s.position.copy(pos); s.visible = true;
+}
+function removeObjs(objs){
+  for (const o of objs){ if (!o) continue; arGroup.remove(o); o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); }
+}
+function hidePreview(){ if (!preview) return; preview.seg.visible = preview.label.visible = preview.seg2.visible = preview.label2.visible = false; }
+const mid = (a, b) => new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5).add(new THREE.Vector3(0, 0.03, 0));
+
+function resetAR(){
+  if (arGroup){
+    const keep = preview ? [preview.seg, preview.label, preview.seg2, preview.label2] : [];
+    removeObjs(arGroup.children.filter(o => !keep.includes(o)));
+  }
+  mFirst = null; measures = []; hBase = null; heights = []; plan = null; lastHit = null; tracking = false;
+  hidePreview();
+}
+
+/* ray helpers */
+function rayFloor(y){
+  if (viewerDir.y > -0.03) return null;
+  const t = (y - viewerPos.y) / viewerDir.y;
+  if (t <= 0 || t > 15) return null;
+  return viewerPos.clone().addScaledVector(viewerDir, t);
+}
+function rayVertical(base){
+  const n = new THREE.Vector3(viewerPos.x - base.x, 0, viewerPos.z - base.z);
+  if (n.lengthSq() < 1e-4) return null; n.normalize();
+  const den = n.dot(viewerDir); if (Math.abs(den) < 1e-4) return null;
+  const t = n.dot(new THREE.Vector3().subVectors(base, viewerPos)) / den;
+  if (t <= 0 || t > 15) return null;
+  return viewerPos.clone().addScaledVector(viewerDir, t);
+}
+function nearestCorner(pts){
+  let best = null, bestA = Infinity;
+  const f = new THREE.Vector2(viewerDir.x, viewerDir.z).normalize();
+  for (const p of pts){
+    const v = new THREE.Vector2(p.x - viewerPos.x, p.z - viewerPos.z); if (v.lengthSq() < 1e-4) continue;
+    const a = Math.acos(Math.max(-1, Math.min(1, v.normalize().dot(f))));
+    if (a < bestA){ bestA = a; best = p; }
+  }
+  return best;
+}
+
+function setMode(m){
+  mode = m; store.set('rm.mode', m);
+  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  hidePreview(); updateUI();
+}
+document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+
+function updateUI(){
+  const done = $('#doneBtn'), hint = $('#hint');
+  done.disabled = false;
+  if (!tracking){ hint.textContent = 'Point at the floor and move your phone slowly side to side'; }
+  if (mode === 'measure'){
+    done.textContent = 'Clear';
+    if (tracking) hint.textContent = mFirst ? 'Aim at the end point and tap ＋' : 'Aim at the start point and tap ＋';
+  } else if (mode === 'height'){
+    done.textContent = 'Clear';
+    if (tracking) hint.textContent = hBase ? 'Tilt up to the top (ceiling, door top…) and tap ＋' : 'Aim at the floor right at the base of the wall and tap ＋';
+  } else {
+    if (plan?.closed){ done.textContent = 'Skip'; hint.textContent = 'Aim at the ceiling straight above a corner and tap ＋ (or Skip)'; }
+    else {
+      const n = plan?.pts.length || 0;
+      done.textContent = 'Close room'; done.disabled = n < 3;
+      if (tracking) hint.textContent = n === 0 ? 'Aim at a floor corner of the room and tap ＋'
+        : n < 3 ? 'Go to the next corner (in order around the room) and tap ＋'
+        : 'Next corner, or tap Close room when you’ve done them all';
+    }
+  }
+}
+
+function computeTarget(){
+  target = null; targetInfo = null;
+  if (mode === 'measure'){ target = lastHit; }
+  else if (mode === 'height'){
+    if (hBase){ const p = rayVertical(hBase.p); if (p) { target = p; targetInfo = { top: new THREE.Vector3(hBase.p.x, Math.max(p.y, hBase.p.y), hBase.p.z) }; } }
+    else target = lastHit;
+  } else {
+    if (plan && plan.closed){
+      const c = nearestCorner(plan.pts);
+      if (c){ const p = rayVertical(c); if (p){ target = p; targetInfo = { base: c, top: new THREE.Vector3(c.x, Math.max(p.y, c.y), c.z) }; } }
+    } else if (plan && plan.pts.length){
+      let p = rayFloor(plan.floorY);
+      if (p && plan.pts.length >= 3 && p.distanceTo(plan.pts[0]) < 0.15){ p = plan.pts[0].clone(); targetInfo = { snap: true }; }
+      target = p;
+    } else target = lastHitFlat ? lastHit : null;
+  }
+}
+
+function updatePreview(){
+  hidePreview(); aimRing.visible = false;
+  let txt = '—';
+  if (target && !(mode === 'height' && hBase) && !(mode === 'plan' && plan?.closed)){ aimRing.position.copy(target); aimRing.visible = true; }
+  if (mode === 'measure' && mFirst && target){
+    setSeg(preview.seg, mFirst.p, target); const d = mFirst.p.distanceTo(target);
+    setLabel(preview.label, fmtLen(d), mid(mFirst.p, target)); txt = fmtLen(d);
+  } else if (mode === 'measure' && measures.length && !mFirst){ txt = measures[measures.length-1].text; }
+  else if (mode === 'height' && hBase && targetInfo){
+    setSeg(preview.seg, hBase.p, targetInfo.top); const h = targetInfo.top.y - hBase.p.y;
+    setLabel(preview.label, fmtLen(h), mid(hBase.p, targetInfo.top), 'rgba(255,92,147,.95)', '#fff'); txt = fmtLen(h);
+  } else if (mode === 'height' && !hBase && heights.length){ txt = fmtLen(heights[heights.length-1].h); }
+  else if (mode === 'plan' && plan){
+    if (plan.closed){
+      if (targetInfo){ setSeg(preview.seg, targetInfo.base, targetInfo.top); const h = targetInfo.top.y - targetInfo.base.y;
+        setLabel(preview.label, fmtLen(h), mid(targetInfo.base, targetInfo.top), 'rgba(255,92,147,.95)', '#fff'); txt = 'Ceiling ' + fmtLen(h); }
+    } else if (plan.pts.length && target){
+      const last = plan.pts[plan.pts.length-1];
+      setSeg(preview.seg, last, target); setLabel(preview.label, fmtLen(last.distanceTo(target)), mid(last, target));
+      txt = targetInfo?.snap ? 'Close room ✓' : fmtLen(last.distanceTo(target));
+      if (plan.pts.length >= 2 && !targetInfo?.snap){
+        setSeg(preview.seg2, target, plan.pts[0]);
+        setLabel(preview.label2, fmtLen(target.distanceTo(plan.pts[0])), mid(target, plan.pts[0]), 'rgba(63,213,238,.85)', '#06222a');
+      }
+    } else if (plan.pts.length) txt = `${plan.pts.length} corner${plan.pts.length>1?'s':''}`;
+  }
+  $('#readout').textContent = txt;
+}
+
+let lastHintState = '';
+function onXRFrame(t, frame){
+  const ref = renderer.xr.getReferenceSpace();
+  const vp = frame.getViewerPose(ref);
+  if (vp){
+    const m = new THREE.Matrix4().fromArray(vp.transform.matrix);
+    viewerPos.setFromMatrixPosition(m);
+    viewerDir.set(0, 0, -1).transformDirection(m);
+  }
+  lastHit = null; lastHitFlat = false; reticle.visible = false;
+  if (hitSource){
+    const res = frame.getHitTestResults(hitSource);
+    if (res.length){
+      const pose = res[0].getPose(ref);
+      if (pose){
+        reticle.matrix.fromArray(pose.transform.matrix); reticle.visible = true;
+        lastHit = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
+        const e = reticle.matrix.elements; lastHitFlat = e[5] > 0.8;   // surface normal pointing up
+        if (!tracking){ tracking = true; updateUI(); }
+      }
+    }
+  }
+  computeTarget(); updatePreview();
+  const hs = mode + (target ? 1 : 0);
+  if (hs !== lastHintState){ lastHintState = hs; $('#addBtn').style.opacity = target ? 1 : .55; }
+  renderer.render(scene, camera);
+}
+
+function addPoint(){
+  if (!session) return;
+  if (!target){ toast(mode === 'plan' && !plan ? 'Aim at the floor first' : 'No surface found yet — move the phone slowly'); return; }
+  const p = target.clone();
+  if (mode === 'measure'){
+    if (!mFirst){ mFirst = { p, objs: [makeDot(p, COL.measure)] }; }
+    else {
+      const seg = makeSeg(COL.measure); setSeg(seg, mFirst.p, p);
+      const d = mFirst.p.distanceTo(p), lab = makeLabel(); setLabel(lab, fmtLen(d), mid(mFirst.p, p), '#ffc928', '#1d1600');
+      measures.push({ objs: [...mFirst.objs, makeDot(p, COL.measure), seg, lab], text: fmtLen(d) });
+      mFirst = null; navigator.vibrate?.(20);
+    }
+  } else if (mode === 'height'){
+    if (!hBase){ hBase = { p, objs: [makeDot(p, COL.height)] }; }
+    else if (targetInfo){
+      const top = targetInfo.top.clone(), h = top.y - hBase.p.y;
+      const seg = makeSeg(COL.height); setSeg(seg, hBase.p, top);
+      const lab = makeLabel(); setLabel(lab, fmtLen(h), mid(hBase.p, top), '#ff5c93', '#fff');
+      heights.push({ objs: [...hBase.objs, makeDot(top, COL.height), seg, lab], h }); lastHeight = h;
+      hBase = null; navigator.vibrate?.(20);
+    }
+  } else {
+    if (!plan){ plan = { pts: [], objs: [], floorY: p.y, closed: false, closeObjs: [] }; }
+    if (plan.closed){
+      if (targetInfo){ finishPlan(targetInfo.top.y - targetInfo.base.y); }
+      return;
+    }
+    if (targetInfo?.snap){ closePlan(); return; }
+    p.y = plan.floorY;
+    const objs = [makeDot(p, COL.plan)];
+    if (plan.pts.length){
+      const a = plan.pts[plan.pts.length-1], seg = makeSeg(COL.plan); setSeg(seg, a, p);
+      const lab = makeLabel(); setLabel(lab, fmtLen(a.distanceTo(p)), mid(a, p), '#3fd5ee', '#06222a');
+      objs.push(seg, lab);
+    }
+    plan.pts.push(p); plan.objs.push(objs); navigator.vibrate?.(15);
+  }
+  updateUI();
+}
+
+function closePlan(){
+  if (!plan || plan.pts.length < 3) return;
+  const a = plan.pts[plan.pts.length-1], b = plan.pts[0], seg = makeSeg(COL.plan); setSeg(seg, a, b);
+  const lab = makeLabel(); setLabel(lab, fmtLen(a.distanceTo(b)), mid(a, b), '#3fd5ee', '#06222a');
+  plan.closeObjs = [seg, lab]; plan.closed = true; navigator.vibrate?.([20, 40, 20]);
+  updateUI();
+}
+
+function undo(){
+  if (mode === 'measure'){
+    if (mFirst){ removeObjs(mFirst.objs); mFirst = null; }
+    else if (measures.length) removeObjs(measures.pop().objs);
+  } else if (mode === 'height'){
+    if (hBase){ removeObjs(hBase.objs); hBase = null; }
+    else if (heights.length) removeObjs(heights.pop().objs);
+  } else if (plan){
+    if (plan.closed){ removeObjs(plan.closeObjs); plan.closeObjs = []; plan.closed = false; }
+    else if (plan.pts.length){ plan.pts.pop(); removeObjs(plan.objs.pop()); if (!plan.pts.length) plan = null; }
+  }
+  updateUI();
+}
+
+function doneBtn(){
+  if (mode === 'measure'){ if (mFirst) removeObjs(mFirst.objs); mFirst = null; measures.forEach(m => removeObjs(m.objs)); measures = []; }
+  else if (mode === 'height'){ if (hBase) removeObjs(hBase.objs); hBase = null; heights.forEach(h => removeObjs(h.objs)); heights = []; }
+  else if (plan){
+    if (plan.closed) finishPlan(lastHeight && lastHeight > 1.8 && lastHeight < 6 ? lastHeight : DEFAULT_H);
+    else closePlan();
+  }
+  updateUI();
+}
+
+let pendingRoomId = null;
+function finishPlan(h){
+  if (!(h > 1.5 && h < 10)) { toast('That height looks off — try again or tap Skip'); return; }
+  const o = plan.pts[0], a = Math.atan2(plan.pts[1].z - o.z, plan.pts[1].x - o.x), c = Math.cos(-a), s = Math.sin(-a);
+  const pts = plan.pts.map(p => { const x = p.x - o.x, z = p.z - o.z; return [+(x*c - z*s).toFixed(4), +(x*s + z*c).toFixed(4)]; });
+  const r = newRoom(`Room ${rooms.length + 1}`, pts, +h.toFixed(3));
+  pendingRoomId = r.id;
+  plan = null;
+  session?.end();
+}
+
+$('#addBtn').onclick = addPoint;
+$('#undoBtn').onclick = undo;
+$('#doneBtn').onclick = doneBtn;
+$('#exitBtn').onclick = () => session?.end();
+$('#overlay').addEventListener('beforexrselect', e => { if (e.target.closest('button')) e.preventDefault(); });
+
+async function startAR(){
+  if (!arSupported){ toast('Camera measuring needs Chrome on an ARCore Android phone'); return; }
+  if (!renderer) initAR();
+  resetAR();
+  $('#overlay').classList.remove('hidden');
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'], optionalFeatures: ['dom-overlay'], domOverlay: { root: $('#overlay') }
+    });
+  } catch(e){
+    $('#overlay').classList.add('hidden'); session = null;
+    toast('Couldn’t start the camera: ' + (e.message || e)); return;
+  }
+  renderer.xr.setReferenceSpaceType('local');
+  await renderer.xr.setSession(session);
+  const viewer = await session.requestReferenceSpace('viewer');
+  hitSource = await session.requestHitTestSource({ space: viewer });
+  session.addEventListener('select', addPoint);   // tapping the screen also adds a point
+  session.addEventListener('end', onSessionEnd);
+  $('#arCanvas').style.visibility = 'visible';
+  renderer.setAnimationLoop(onXRFrame);
+  setMode(mode);
+}
+function onSessionEnd(){
+  renderer.setAnimationLoop(null);
+  hitSource?.cancel?.(); hitSource = null; session = null;
+  $('#overlay').classList.add('hidden'); $('#arCanvas').style.visibility = 'hidden';
+  resetAR();
+  if (pendingRoomId){ const id = pendingRoomId; pendingRoomId = null; openPlan(id); toast('Room saved'); }
+  else { show('home'); renderHome(); }
+}
+$('#startAR').onclick = startAR;
+
+/* =========================================================
+   FLOOR PLAN SCREEN
+   ========================================================= */
+let cur = null;
+function openPlan(id){
+  cur = rooms.find(r => r.id === id); if (!cur) { show('home'); renderHome(); return; }
+  show('plan');
+  $('#planName').textContent = cur.name;
+  const A = Math.abs(polyArea(cur.points));
+  $('#stArea').textContent = fmtArea(A);
+  $('#stPer').textContent = fmtLen(perimeter(cur.points));
+  $('#stH').textContent = fmtLen(cur.height);
+  const wl = $('#wallList'); wl.innerHTML = '';
+  cur.points.forEach((p, i) => {
+    const q = cur.points[(i+1) % cur.points.length];
+    const d = document.createElement('div');
+    d.innerHTML = `<span>Wall ${i+1}</span><b>${fmtLen(Math.hypot(q[0]-p[0], q[1]-p[1]))}</b>`; wl.appendChild(d);
+  });
+  requestAnimationFrame(() => drawPlan($('#planCanvas'), cur));
+}
+
+function drawPlan(cv, room, opts = {}){
+  const dpr = opts.W ? 1 : (window.devicePixelRatio || 1);
+  const W = opts.W || cv.clientWidth, H = opts.H || cv.clientHeight;
+  cv.width = W*dpr; cv.height = H*dpr;
+  const g = cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
+  g.fillStyle = '#f6f4ef'; g.fillRect(0,0,W,H);
+  const pts = room.points, top = opts.top || 0;
+  const xs = pts.map(p=>p[0]), zs = pts.map(p=>p[1]);
+  const minx = Math.min(...xs), maxx = Math.max(...xs), minz = Math.min(...zs), maxz = Math.max(...zs);
+  const pad = Math.max(48, W*0.1);
+  const s = Math.min((W - 2*pad)/Math.max(maxx-minx, .01), (H - top - 2*pad)/Math.max(maxz-minz, .01));
+  const ox = (W - (maxx-minx)*s)/2, oz = top + (H - top - (maxz-minz)*s)/2;
+  const P = ([x,z]) => [ox + (x-minx)*s, oz + (z-minz)*s];
+  // grid (1 m or 1 ft)
+  const step = (units === 'metric' ? 1 : 0.3048) * s;
+  if (step > 8){
+    g.strokeStyle = 'rgba(0,0,0,.06)'; g.lineWidth = 1;
+    for (let x = ox; x < W; x += step){ g.beginPath(); g.moveTo(x, top); g.lineTo(x, H); g.stroke(); }
+    for (let x = ox - step; x > 0; x -= step){ g.beginPath(); g.moveTo(x, top); g.lineTo(x, H); g.stroke(); }
+    for (let y = oz; y < H; y += step){ g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+    for (let y = oz - step; y > top; y -= step){ g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+  }
+  // floor
+  g.beginPath(); pts.forEach((p,i)=>{ const [x,y]=P(p); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath();
+  g.fillStyle = '#fffdf7'; g.fill();
+  // furniture footprints
+  (room.furniture||[]).forEach(f => {
+    const [cx, cy] = P([f.x, f.z]); g.save(); g.translate(cx, cy); g.rotate(-f.rot*Math.PI/180);
+    g.fillStyle = 'rgba(63,120,200,.18)'; g.strokeStyle = 'rgba(40,80,150,.6)'; g.lineWidth = 1.2;
+    g.fillRect(-f.w*s/2, -f.d*s/2, f.w*s, f.d*s); g.strokeRect(-f.w*s/2, -f.d*s/2, f.w*s, f.d*s); g.restore();
+  });
+  // walls
+  g.lineJoin = 'miter'; g.strokeStyle = '#1d2733'; g.lineWidth = Math.max(5, W/110); g.stroke();
+  // labels
+  const sign = polyArea(pts) > 0 ? 1 : -1;
+  const fs = Math.max(13, Math.min(18, W/30));
+  g.font = `600 ${fs}px system-ui, -apple-system, Roboto, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  pts.forEach((p,i) => {
+    const q = pts[(i+1)%pts.length], L = Math.hypot(q[0]-p[0], q[1]-p[1]); if (L < 0.05) return;
+    const [x1,y1] = P(p), [x2,y2] = P(q);
+    let nx = (y2-y1), ny = -(x2-x1); const nl = Math.hypot(nx, ny); nx = nx/nl*sign; ny = ny/nl*sign;  // outward
+    const mx = (x1+x2)/2 - nx*(fs+6), my = (y1+y2)/2 - ny*(fs+6);
+    let ang = Math.atan2(y2-y1, x2-x1); if (ang > Math.PI/2) ang -= Math.PI; if (ang < -Math.PI/2) ang += Math.PI;
+    g.save(); g.translate(mx, my); g.rotate(ang);
+    const t = fmtLen(L), tw = g.measureText(t).width + 12;
+    g.fillStyle = '#f6f4ef'; g.fillRect(-tw/2, -fs*0.7, tw, fs*1.4);
+    g.fillStyle = '#1d2733'; g.fillText(t, 0, 1); g.restore();
+  });
+  // corners
+  pts.forEach(p => { const [x,y] = P(p); g.fillStyle = '#e0a800'; g.beginPath(); g.arc(x,y,Math.max(3,W/200),0,7); g.fill(); });
+  // area
+  const [cx, cy] = P(centroid(pts));
+  g.fillStyle = 'rgba(29,39,51,.55)'; g.font = `700 ${fs*1.1}px system-ui, sans-serif`;
+  if (!(room.furniture||[]).length) g.fillText(fmtArea(Math.abs(polyArea(pts))), cx, cy);
+}
+
+$('#planBack').onclick = () => { show('home'); renderHome(); };
+$('#renameBtn').onclick = () => { const n = prompt('Room name', cur.name); if (n && n.trim()){ cur.name = n.trim(); saveRooms(); openPlan(cur.id); } };
+$('#heightStat').onclick = () => {
+  const v = prompt(`Ceiling height in ${units==='metric'?'meters (e.g. 2.4)':'feet (e.g. 8 or 8.5)'}`, (cur.height/bigUnit()).toFixed(2));
+  const h = parseFloat(v) * bigUnit(); if (h > 1 && h < 15){ cur.height = h; saveRooms(); openPlan(cur.id); }
+};
+$('#delBtn').onclick = () => { if (confirm(`Delete "${cur.name}"?`)){ rooms = rooms.filter(r => r !== cur); saveRooms(); show('home'); renderHome(); } };
+$('#shareBtn').onclick = async () => {
+  const cv = document.createElement('canvas');
+  drawPlan(cv, cur, { W: 1600, H: 1800, top: 170 });
+  const g = cv.getContext('2d');
+  g.textAlign = 'left'; g.fillStyle = '#1d2733'; g.font = '700 56px system-ui, sans-serif'; g.fillText(cur.name, 60, 80);
+  g.font = '400 32px system-ui, sans-serif'; g.fillStyle = '#555';
+  g.fillText(`Area ${fmtArea(Math.abs(polyArea(cur.points)))}   ·   Perimeter ${fmtLen(perimeter(cur.points))}   ·   Ceiling ${fmtLen(cur.height)}`, 60, 135);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  const name = cur.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') + '-floor-plan.png';
+  const file = new File([blob], name, { type: 'image/png' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: cur.name }); return; }
+  } catch(e){ if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+};
+
+/* =========================================================
+   3D ROOM + FURNITURE
+   ========================================================= */
+const M = (c, o={}) => new THREE.MeshStandardMaterial({ color: c, roughness: .8, ...o });
+function box(w, h, d, mat, x=0, y=0, z=0){ const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; return m; }
+function legs(g, w, d, h, mat, t=0.045, inset=0.04){
+  for (const sx of [-1,1]) for (const sz of [-1,1]) g.add(box(t, h, t, mat, sx*(w/2-inset), h/2, sz*(d/2-inset)));
+}
+const CATALOG = {
+  sofa:    { name:'Sofa',          size:{w:2.13,d:0.92,h:0.85}, build:(g,{w,d,h}) => { const m=M(0x6d7f99), c=M(0x7d90ab); const arm=Math.min(.2,w*.12);
+            g.add(box(w,.42,d,m,0,.21,0)); g.add(box(w-2*arm,.14,d-.22,c,0,.49,.08)); g.add(box(w,h,.2,m,0,h/2,-d/2+.1));
+            g.add(box(arm,.64,d,m,-w/2+arm/2,.32,0)); g.add(box(arm,.64,d,m,w/2-arm/2,.32,0)); } },
+  loveseat:{ name:'Loveseat',      size:{w:1.5,d:0.92,h:0.85},  build:(g,s) => CATALOG.sofa.build(g,s) },
+  armchair:{ name:'Armchair',      size:{w:0.9,d:0.9,h:0.85},   build:(g,{w,d,h}) => { const m=M(0xa0715a), c=M(0xb3826a); const arm=.16;
+            g.add(box(w,.42,d,m,0,.21,0)); g.add(box(w-2*arm,.13,d-.2,c,0,.48,.08)); g.add(box(w,h,.18,m,0,h/2,-d/2+.09));
+            g.add(box(arm,.62,d,m,-w/2+arm/2,.31,0)); g.add(box(arm,.62,d,m,w/2-arm/2,.31,0)); } },
+  tv65:    { name:'TV 65″',        size:{w:1.45,d:0.06,h:0.84}, elev:0.6, build:(g,{w,d,h},e) => { const y=e??.6;
+            g.add(box(w,h,d,M(0x111111,{roughness:.4}),0,y+h/2,0)); const sc=box(w-.03,h-.03,.005,M(0x1b2a44,{roughness:.2,emissive:0x0b1a33}),0,y+h/2,d/2+.002); g.add(sc); } },
+  tv55:    { name:'TV 55″',        size:{w:1.23,d:0.06,h:0.71}, elev:0.6, build:(g,s,e) => CATALOG.tv65.build(g,s,e) },
+  tvstand: { name:'TV stand',      size:{w:1.6,d:0.42,h:0.55},  build:(g,{w,d,h}) => { const m=M(0x5b4636); g.add(box(w,h-.06,d,m,0,(h-.06)/2+.06,0)); legs(g,w,d,.06,M(0x222222),.04,.06); } },
+  coffee:  { name:'Coffee table',  size:{w:1.2,d:0.6,h:0.45},   build:(g,{w,d,h}) => { const m=M(0x8b6a4c); g.add(box(w,.04,d,m,0,h-.02,0)); legs(g,w,d,h-.04,m); } },
+  dining:  { name:'Dining table',  size:{w:1.8,d:0.9,h:0.75},   build:(g,{w,d,h}) => { const m=M(0x9a7653); g.add(box(w,.04,d,m,0,h-.02,0)); legs(g,w,d,h-.04,m,.06,.06); } },
+  chair:   { name:'Chair',         size:{w:0.46,d:0.52,h:0.9},  build:(g,{w,d,h}) => { const m=M(0x6b5442); g.add(box(w,.04,d,m,0,.46,0)); legs(g,w,d,.44,m,.035,.03); g.add(box(w,h-.48,.04,m,0,(h+.48)/2,-d/2+.02)); } },
+  desk:    { name:'Desk',          size:{w:1.4,d:0.7,h:0.75},   build:(g,{w,d,h}) => { const m=M(0xd8d2c6); g.add(box(w,.035,d,m,0,h-.018,0)); legs(g,w,d,h-.035,M(0x333333),.04,.04); } },
+  bedq:    { name:'Bed (queen)',   size:{w:1.6,d:2.1,h:1.1},    build:(g,{w,d,h}) => { const f=M(0x7a6a5a), mt=M(0xf2efe8), sh=M(0x9db4c9);
+            g.add(box(w,.3,d,f,0,.15,0)); g.add(box(w-.06,.22,d-.1,mt,0,.41,.03)); g.add(box(w-.04,.04,d*.62,sh,0,.54,d*.17));
+            g.add(box(w,h,.08,f,0,h/2,-d/2+.04)); for (const sx of [-1,1]) g.add(box(w*.38,.12,.4,M(0xffffff),sx*w*.22,.58,-d/2+.32)); } },
+  bedk:    { name:'Bed (king)',    size:{w:2.0,d:2.1,h:1.1},    build:(g,s) => CATALOG.bedq.build(g,s) },
+  dresser: { name:'Dresser',       size:{w:1.5,d:0.5,h:0.8},    build:(g,{w,d,h}) => { g.add(box(w,h,d,M(0x8f6e52),0,h/2,0)); for (let i=0;i<3;i++) g.add(box(w-.08,h/3-.05,.01,M(0x7c5c42),0,h*(i+.5)/3,d/2+.005)); } },
+  shelf:   { name:'Bookshelf',     size:{w:0.9,d:0.3,h:1.8},    build:(g,{w,d,h}) => { const m=M(0xcbb79b); g.add(box(.03,h,d,m,-w/2+.015,h/2,0)); g.add(box(.03,h,d,m,w/2-.015,h/2,0));
+            g.add(box(w,h,.02,m,0,h/2,-d/2+.01)); for (let i=0;i<=4;i++) g.add(box(w,.025,d,m,0,.02+i*(h-.04)/4,0)); } },
+  fridge:  { name:'Fridge',        size:{w:0.9,d:0.75,h:1.78},  build:(g,{w,d,h}) => { g.add(box(w,h,d,M(0xd9dde2,{roughness:.35}),0,h/2,0)); g.add(box(.03,.5,.03,M(0x888888),w/2-.08,h*.62,d/2+.02)); } },
+  rug:     { name:'Rug',           size:{w:2.4,d:1.7,h:0.01},   build:(g,{w,d}) => { const r=box(w,.012,d,M(0xb8826a,{roughness:1}),0,.006,0); r.castShadow=false; g.add(r); } },
+  plant:   { name:'Plant',         size:{w:0.45,d:0.45,h:1.2},  build:(g,{w,d,h}) => { g.add(new THREE.Mesh(new THREE.CylinderGeometry(w*.35,w*.28,.35,20),M(0xb06a45))); g.children.at(-1).position.y=.175;
+            const lf=new THREE.Mesh(new THREE.SphereGeometry(w/2,16,12),M(0x4f8a4a)); lf.scale.y=(h-.35)/w; lf.position.y=.35+(h-.35)/2; lf.castShadow=true; g.add(lf); } },
+  box:     { name:'Box (custom)',  size:{w:1,d:0.6,h:0.8},      build:(g,{w,d,h}) => g.add(box(w,h,d,M(0x9aa8b6),0,h/2,0)) },
+};
+
+let V = null;
+function init3D(){
+  const cv = $('#v3Canvas');
+  const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
+  r.setPixelRatio(Math.min(2, window.devicePixelRatio)); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+  r.outputColorSpace = THREE.SRGBColorSpace;
+  const sc = new THREE.Scene(); sc.background = new THREE.Color(0x101820);
+  const cam = new THREE.PerspectiveCamera(50, 1, 0.05, 100);
+  const ctr = new OrbitControls(cam, cv); ctr.enableDamping = true; ctr.maxPolarAngle = Math.PI/2 - 0.05; ctr.minDistance = 1; ctr.maxDistance = 80;
+  sc.add(new THREE.HemisphereLight(0xffffff, 0x8a7f70, 1.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+  sc.add(sun); sc.add(sun.target);
+  V = { r, sc, cam, ctr, sun, roomG: new THREE.Group(), furnG: new THREE.Group(), sel: null, selBox: null, running: false };
+  sc.add(V.roomG); sc.add(V.furnG);
+  V.selBox = new THREE.BoxHelper(undefined, 0xffc928); V.selBox.visible = false; sc.add(V.selBox);
+
+  // palette
+  const pal = $('#palette');
+  for (const [k, c] of Object.entries(CATALOG)){
+    const b = document.createElement('button'); b.textContent = '＋ ' + c.name; b.onclick = () => addFurniture(k); pal.appendChild(b);
+  }
+  // pointer: select & drag
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), floor = new THREE.Plane(new THREE.Vector3(0,1,0), 0), hit = new THREE.Vector3();
+  let drag = null, down = null; const ptrs = new Set();
+  const setNdc = e => { const b = cv.getBoundingClientRect(); ndc.set(((e.clientX-b.left)/b.width)*2-1, -((e.clientY-b.top)/b.height)*2+1); ray.setFromCamera(ndc, cam); };
+  cv.addEventListener('pointerdown', e => {
+    ptrs.add(e.pointerId);
+    if (ptrs.size > 1){ if (drag){ drag = null; ctr.enabled = true; } return; }
+    setNdc(e); down = { x: e.clientX, y: e.clientY };
+    const hits = ray.intersectObjects(V.furnG.children, true);
+    if (hits.length){
+      let o = hits[0].object; while (o.parent && o.parent !== V.furnG) o = o.parent;
+      select(o);
+      if (ray.ray.intersectPlane(floor, hit)){ drag = { g: o, dx: o.position.x - hit.x, dz: o.position.z - hit.z, moved: false }; ctr.enabled = false; cv.setPointerCapture(e.pointerId); }
+    }
+  }, { capture: true });
+  cv.addEventListener('pointermove', e => {
+    if (!drag) return; setNdc(e);
+    if (ray.ray.intersectPlane(floor, hit)){
+      drag.g.position.x = hit.x + drag.dx; drag.g.position.z = hit.z + drag.dz; drag.moved = true;
+      V.selBox.setFromObject(drag.g);
+    }
+  });
+  const up = e => {
+    ptrs.delete(e.pointerId);
+    if (drag){ const it = drag.g.userData.item; it.x = +drag.g.position.x.toFixed(3); it.z = +drag.g.position.z.toFixed(3); saveRooms(); drag = null; ctr.enabled = true; }
+    else if (down && Math.hypot(e.clientX-down.x, e.clientY-down.y) < 6){
+      setNdc(e); if (!ray.intersectObjects(V.furnG.children, true).length) select(null);
+    }
+    down = null;
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  window.addEventListener('resize', resize3D);
+}
+
+function resize3D(){
+  if (!V || $('#view3d').classList.contains('hidden')) return;
+  const w = window.innerWidth, h = window.innerHeight;
+  V.r.setSize(w, h, false); V.cam.aspect = w/h; V.cam.updateProjectionMatrix();
+}
+
+function clearGroup(g){ for (const c of [...g.children]){ g.remove(c); c.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); } }
+
+function buildRoom(room){
+  clearGroup(V.roomG); clearGroup(V.furnG); select(null);
+  const pts = room.points, H = room.height || DEFAULT_H;
+  const shape = new THREE.Shape(pts.map(([x,z]) => new THREE.Vector2(x, -z)));
+  const fl = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI/2), M(0xd9c7a8, { side: THREE.DoubleSide }));
+  fl.receiveShadow = true; V.roomG.add(fl);
+  // floor grid lines (1 ft / 1 m) clipped visually by being on floor only
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1ede6, transparent: true, opacity: .42, side: THREE.DoubleSide, depthWrite: false });
+  const edgeMat = new THREE.LineBasicMaterial({ color: 0x4a5866 });
+  const T = 0.1, sign = polyArea(pts) > 0 ? 1 : -1; V.walls = [];
+  pts.forEach((p, i) => {
+    const q = pts[(i+1) % pts.length], dx = q[0]-p[0], dz = q[1]-p[1], L = Math.hypot(dx, dz); if (L < 0.01) return;
+    // push wall outward by half thickness so the inside face sits on the measured line
+    const nx = -dz/L*sign, nz = dx/L*sign;
+    const w = new THREE.Mesh(new THREE.BoxGeometry(L + T, H, T), wallMat);
+    w.position.set((p[0]+q[0])/2 - nx*T/2, H/2, (p[1]+q[1])/2 - nz*T/2);
+    w.rotation.y = -Math.atan2(dz, dx); w.renderOrder = 2; V.roomG.add(w);
+    const e = new THREE.LineSegments(new THREE.EdgesGeometry(w.geometry), edgeMat); e.position.copy(w.position); e.rotation.copy(w.rotation); V.roomG.add(e);
+    V.walls.push({ w, e, n: new THREE.Vector3(-nx, 0, -nz), c: new THREE.Vector3((p[0]+q[0])/2, 0, (p[1]+q[1])/2) });
+  });
+  (room.furniture || []).forEach(it => V.furnG.add(makeFurniture(it)));
+  // camera + light framing
+  const xs = pts.map(p=>p[0]), zs = pts.map(p=>p[1]);
+  const cx = (Math.min(...xs)+Math.max(...xs))/2, cz = (Math.min(...zs)+Math.max(...zs))/2;
+  const R = Math.max(Math.max(...xs)-Math.min(...xs), Math.max(...zs)-Math.min(...zs), 2);
+  V.center = new THREE.Vector3(cx, 0, cz); V.R = R;
+  V.sun.position.set(cx + R*.6, H + R*1.2, cz + R*.9); V.sun.target.position.set(cx, 0, cz);
+  const sc = V.sun.shadow.camera; sc.left = sc.bottom = -R; sc.right = sc.top = R; sc.far = R*5 + H; sc.updateProjectionMatrix();
+  setView('angle');
+}
+
+function setView(v){
+  const { center: c, R } = V; V.view = v;
+  const fit = (R*0.62 + 0.4) / (Math.tan(THREE.MathUtils.degToRad(V.cam.fov/2)) * Math.min(1, V.cam.aspect));
+  if (v === 'top'){ V.cam.position.set(c.x, fit + 0.5, c.z + 0.01); $('#viewBtn').textContent = '3D view'; }
+  else { V.cam.position.set(c.x + fit*.12, fit*.72, c.z + fit*.75); $('#viewBtn').textContent = 'Top view'; }
+  V.ctr.target.copy(c); V.ctr.update();
+}
+$('#viewBtn').onclick = () => setView(V.view === 'top' ? 'angle' : 'top');
+
+function makeFurniture(it){
+  const g = new THREE.Group(), c = CATALOG[it.type] || CATALOG.box;
+  c.build(g, { w: it.w, d: it.d, h: it.h }, c.elev);
+  g.position.set(it.x, 0, it.z); g.rotation.y = (it.rot || 0) * Math.PI/180; g.userData.item = it;
+  return g;
+}
+
+function select(g){
+  V.sel = g;
+  if (!g){ V.selBox.visible = false; $('#selPanel').classList.add('hidden'); $('#v3Hint').classList.remove('hidden'); return; }
+  V.selBox.setFromObject(g); V.selBox.visible = true;
+  const it = g.userData.item, u = smallUnit();
+  $('#selName').textContent = (CATALOG[it.type] || CATALOG.box).name;
+  $('#selUnit').textContent = `sizes in ${smallName()}`;
+  $('#dW').value = +(it.w/u).toFixed(1); $('#dD').value = +(it.d/u).toFixed(1); $('#dH').value = +(it.h/u).toFixed(1);
+  $('#selPanel').classList.remove('hidden'); $('#v3Hint').classList.add('hidden');
+}
+
+function rebuildSel(){
+  if (!V.sel) return; const it = V.sel.userData.item, old = V.sel;
+  const g = makeFurniture(it); V.furnG.remove(old); old.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
+  V.furnG.add(g); select(g); saveRooms();
+}
+for (const [id, key] of [['#dW','w'],['#dD','d'],['#dH','h']]){
+  $(id).addEventListener('change', () => { const v = parseFloat($(id).value) * smallUnit(); if (V.sel && v > 0.005 && v < 20){ V.sel.userData.item[key] = +v.toFixed(4); rebuildSel(); } });
+}
+const rot = d => { if (!V.sel) return; const it = V.sel.userData.item; it.rot = ((it.rot || 0) + d) % 360; V.sel.rotation.y = it.rot*Math.PI/180; V.selBox.setFromObject(V.sel); saveRooms(); };
+$('#rotL').onclick = () => rot(15);
+$('#rot90').onclick = () => rot(-90);
+$('#rmBtn').onclick = () => { if (!V.sel) return; const it = V.sel.userData.item; cur.furniture = cur.furniture.filter(f => f !== it); V.furnG.remove(V.sel); select(null); saveRooms(); };
+$('#dupBtn').onclick = () => { if (!V.sel) return; const it = { ...V.sel.userData.item, id: Math.random().toString(36).slice(2,8) }; it.x += 0.3; it.z += 0.3; cur.furniture.push(it); const g = makeFurniture(it); V.furnG.add(g); select(g); saveRooms(); };
+
+function addFurniture(type){
+  const c = CATALOG[type]; cur.furniture = cur.furniture || [];
+  const [x, z] = centroid(cur.points);
+  const it = { id: Math.random().toString(36).slice(2,8), type, x: +x.toFixed(3), z: +z.toFixed(3), rot: 0, ...c.size };
+  cur.furniture.push(it); const g = makeFurniture(it); V.furnG.add(g); select(g); saveRooms();
+}
+
+function open3D(){
+  show('view3d'); if (!V) init3D();
+  $('#v3Title').textContent = `${cur.name} · ${fmtArea(Math.abs(polyArea(cur.points)))}`;
+  resize3D(); buildRoom(cur);
+  if (!V.running){ V.running = true; V.r.setAnimationLoop(() => {
+    V.ctr.update();
+    // cut away walls between the camera and the room so you can see inside
+    for (const k of V.walls || []){ const out = V.cam.position.clone().sub(k.c).setY(0).dot(k.n) > 0.05; k.w.visible = !out; }
+    V.r.render(V.sc, V.cam); }); }
+}
+function close3D(){ if (V){ V.running = false; V.r.setAnimationLoop(null); } openPlan(cur.id); }
+$('#open3d').onclick = open3D;
+$('#v3Back').onclick = close3D;
+
+window.addEventListener('resize', () => { if (!$('#plan').classList.contains('hidden') && cur) drawPlan($('#planCanvas'), cur); });
+
+renderHome();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
