@@ -1,0 +1,892 @@
+package com.jmarsh.roommeasure
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.opengl.GLES20
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
+import android.os.Bundle
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.google.ar.core.Anchor
+import com.google.ar.core.ArCoreApk
+import com.google.ar.core.Config
+import com.google.ar.core.DepthPoint
+import com.google.ar.core.Frame
+import com.google.ar.core.Plane
+import com.google.ar.core.Point
+import com.google.ar.core.Pose
+import com.google.ar.core.Session
+import com.google.ar.core.TrackingFailureReason
+import com.google.ar.core.TrackingState
+import org.json.JSONArray
+import org.json.JSONObject
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToLong
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Native ARCore measuring.
+ *  kind = "measure": Measure (point to point, any angle) and Height (floor straight up)
+ *  kind = "room":    tap floor corners, close the room, set ceiling height -> returns the room to the WebView
+ */
+class ArActivity : Activity(), GLSurfaceView.Renderer {
+
+    // palette (matches the personal assistant app)
+    private val PURPLE = 0xFF7D66B3.toInt()
+    private val PURPLE_LINE = 0xFFB9A6E8.toInt()
+    private val GOLD = 0xFFC9A24A.toInt()
+    private val GOLD_LINE = 0xFFE8C46A.toInt()
+    private val GREEN = 0xFF2F7D5B.toInt()
+    private val GREEN_LINE = 0xFF6CC49A.toInt()
+    private val DARK = 0xC81D1826.toInt()
+
+    private lateinit var surface: GLSurfaceView
+    private lateinit var overlay: Overlay
+    private lateinit var tvRead: TextView
+    private lateinit var tvSub: TextView
+    private lateinit var tvHint: TextView
+    private lateinit var tvDepth: TextView
+    private lateinit var btnDone: TextView
+    private lateinit var btnAdd: TextView
+    private val modeButtons = mutableListOf<Pair<String, TextView>>()
+
+    private var session: Session? = null
+    private var installRequested = false
+    private val bg = BackgroundRenderer()
+    private var textureSet = false
+    @Volatile private var geomChanged = true
+    private var viewW = 1
+    private var viewH = 1
+    private var rotation = 0
+
+    private var kind = "measure"
+    private var metric = false
+    @Volatile private var mode = "measure"   // measure | height | room
+    private var depthOn = false
+
+    // per-frame state (GL thread)
+    private val camPos = FloatArray(3)
+    private val camDir = FloatArray(3)
+    private var hit: FloatArray? = null
+    private var hitFlat = false
+    private var floorY: Float? = null
+    private var target: FloatArray? = null
+    private var targetTop: FloatArray? = null
+    private var ceilingBase: FloatArray? = null
+    private var snapClose = false
+    private var tracking = false
+    private var frameNo = 0L
+    private val viewM = FloatArray(16)
+    private val projM = FloatArray(16)
+    private val vpM = FloatArray(16)
+
+    // measurements (GL thread)
+    private var mFirst: Anchor? = null
+    private val measures = mutableListOf<Pair<Anchor, Anchor>>()
+    private var hBase: Anchor? = null
+    private val heights = mutableListOf<Pair<Anchor, Float>>()
+    private val corners = mutableListOf<Anchor>()
+    private var roomFloorY = 0f
+    private var closed = false
+    private var lastHeight: Float? = null
+
+    private var lastRead = ""
+    private var lastSub = ""
+    private var lastHint = ""
+    private var lastDone = ""
+
+    // ------------------------------------------------------------------ UI
+
+    private fun dp(v: Float): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun pill(label: String, bgColor: Int, size: Float = 15f, fg: Int = Color.WHITE): TextView {
+        val t = TextView(this)
+        t.text = label
+        t.setTextColor(fg)
+        t.textSize = size
+        t.typeface = Typeface.DEFAULT_BOLD
+        t.gravity = Gravity.CENTER
+        val g = GradientDrawable()
+        g.setColor(bgColor)
+        g.cornerRadius = dp(40f).toFloat()
+        t.background = g
+        t.setPadding(dp(16f), dp(9f), dp(16f), dp(9f))
+        return t
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        kind = intent.getStringExtra("kind") ?: "measure"
+        metric = (intent.getStringExtra("units") ?: "imperial") == "metric"
+        mode = if (kind == "room") "room" else "measure"
+
+        val root = FrameLayout(this)
+        surface = GLSurfaceView(this)
+        surface.setPreserveEGLContextOnPause(true)
+        surface.setEGLContextClientVersion(2)
+        surface.setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        surface.setRenderer(this)
+        surface.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        root.addView(surface, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        overlay = Overlay(this)
+        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // top: modes, readout, sub, hint
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.VERTICAL
+        top.gravity = Gravity.CENTER_HORIZONTAL
+        top.setPadding(dp(12f), dp(38f), dp(12f), 0)
+
+        val modesRow = LinearLayout(this)
+        modesRow.orientation = LinearLayout.HORIZONTAL
+        modesRow.gravity = Gravity.CENTER
+        val modesBg = GradientDrawable()
+        modesBg.setColor(DARK)
+        modesBg.cornerRadius = dp(40f).toFloat()
+        modesRow.background = modesBg
+        modesRow.setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+        if (kind == "room") {
+            val chip = pill("Room scan", GREEN, 14f)
+            modesRow.addView(chip)
+        } else {
+            for ((key, label) in listOf("measure" to "Measure", "height" to "Height")) {
+                val b = pill(label, Color.TRANSPARENT, 14f)
+                b.setOnClickListener { setMode(key) }
+                modeButtons.add(key to b)
+                modesRow.addView(b)
+            }
+        }
+        top.addView(modesRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        tvRead = pill("—", DARK, 32f)
+        tvRead.minWidth = dp(150f)
+        val lpRead = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lpRead.topMargin = dp(10f)
+        top.addView(tvRead, lpRead)
+
+        tvSub = pill("", 0x99000000.toInt(), 15f)
+        tvSub.visibility = View.GONE
+        val lpSub = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lpSub.topMargin = dp(6f)
+        top.addView(tvSub, lpSub)
+
+        tvHint = pill("Starting camera…", 0x8C000000.toInt(), 14f)
+        tvHint.typeface = Typeface.DEFAULT
+        val lpHint = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lpHint.topMargin = dp(8f)
+        top.addView(tvHint, lpHint)
+
+        root.addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+
+        // back + depth badge
+        val back = pill("‹", DARK, 22f)
+        back.setPadding(dp(14f), dp(2f), dp(14f), dp(6f))
+        back.setOnClickListener { finish() }
+        val lpBack = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+        lpBack.setMargins(dp(12f), dp(40f), 0, 0)
+        root.addView(back, lpBack)
+
+        tvDepth = pill("", DARK, 11f)
+        tvDepth.setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+        tvDepth.visibility = View.GONE
+        val lpDepth = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
+        lpDepth.setMargins(0, 0, dp(14f), dp(130f))
+        root.addView(tvDepth, lpDepth)
+
+        // bottom: undo, add, done
+        val bottom = LinearLayout(this)
+        bottom.orientation = LinearLayout.HORIZONTAL
+        bottom.gravity = Gravity.CENTER_VERTICAL
+        bottom.setPadding(dp(18f), 0, dp(18f), dp(34f))
+        val undo = pill("Undo", DARK, 15f)
+        undo.minWidth = dp(96f)
+        undo.setOnClickListener { surface.queueEvent { undo() } }
+        btnAdd = pill("+", if (kind == "room") GREEN else PURPLE, 40f)
+        btnAdd.typeface = Typeface.DEFAULT
+        val addBg = GradientDrawable()
+        addBg.shape = GradientDrawable.OVAL
+        addBg.setColor(if (kind == "room") GREEN else PURPLE)
+        addBg.setStroke(dp(5f), 0x88FFFFFF.toInt())
+        btnAdd.background = addBg
+        btnAdd.setPadding(0, 0, 0, dp(4f))
+        btnAdd.setOnClickListener { surface.queueEvent { addPoint() } }
+        btnDone = pill("Clear", DARK, 15f)
+        btnDone.minWidth = dp(96f)
+        btnDone.setOnClickListener { surface.queueEvent { done() } }
+        val spacer1 = View(this)
+        val spacer2 = View(this)
+        bottom.addView(undo)
+        bottom.addView(spacer1, LinearLayout.LayoutParams(0, 1, 1f))
+        bottom.addView(btnAdd, LinearLayout.LayoutParams(dp(84f), dp(84f)))
+        bottom.addView(spacer2, LinearLayout.LayoutParams(0, 1, 1f))
+        bottom.addView(btnDone)
+        root.addView(bottom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+
+        setContentView(root)
+        setMode(mode)
+    }
+
+    private fun setMode(m: String) {
+        mode = m
+        for ((key, b) in modeButtons) {
+            val g = GradientDrawable()
+            g.setColor(if (key == m) PURPLE else Color.TRANSPARENT)
+            g.cornerRadius = dp(40f).toFloat()
+            b.background = g
+        }
+    }
+
+    private fun haptic() {
+        runOnUiThread { overlay.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
+    }
+
+    private fun toast(msg: String) {
+        runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
+    }
+
+    // ------------------------------------------------------------------ lifecycle
+
+    override fun onResume() {
+        super.onResume()
+        @Suppress("DEPRECATION")
+        rotation = windowManager.defaultDisplay.rotation
+        if (session == null) {
+            try {
+                val status = ArCoreApk.getInstance().requestInstall(this, !installRequested)
+                if (status == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
+                    installRequested = true
+                    return
+                }
+                if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
+                    return
+                }
+                val s = Session(this)
+                val cfg = Config(s)
+                cfg.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL)
+                cfg.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE)
+                cfg.setFocusMode(Config.FocusMode.AUTO)
+                if (s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
+                    cfg.setDepthMode(Config.DepthMode.AUTOMATIC)
+                    depthOn = true
+                }
+                s.configure(cfg)
+                session = s
+                runOnUiThread {
+                    tvDepth.text = if (depthOn) "Depth sensing on" else "No depth sensing"
+                    tvDepth.visibility = View.VISIBLE
+                }
+            } catch (e: Exception) {
+                Toast.makeText(this, "AR isn't available: ${e.javaClass.simpleName} ${e.message ?: ""}", Toast.LENGTH_LONG).show()
+                finish()
+                return
+            }
+        }
+        try {
+            session?.resume()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Camera is busy: ${e.message ?: ""}", Toast.LENGTH_LONG).show()
+            session = null
+            finish()
+            return
+        }
+        surface.onResume()
+        geomChanged = true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        surface.onPause()
+        session?.pause()
+    }
+
+    override fun onDestroy() {
+        session?.close()
+        session = null
+        super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (grantResults.isEmpty() || grantResults[0] != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "Room Measure needs the camera to measure", Toast.LENGTH_LONG).show()
+            finish()
+        }
+    }
+
+    // ------------------------------------------------------------------ GL
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        bg.create()
+        textureSet = false
+    }
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        GLES20.glViewport(0, 0, width, height)
+        viewW = width
+        viewH = height
+        geomChanged = true
+    }
+
+    override fun onDrawFrame(gl: GL10?) {
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        val s = session ?: return
+        if (!textureSet) {
+            s.setCameraTextureName(bg.textureId)
+            textureSet = true
+        }
+        if (geomChanged) {
+            s.setDisplayGeometry(rotation, viewW, viewH)
+            geomChanged = false
+        }
+        val frame: Frame = try { s.update() } catch (e: Exception) { return }
+        bg.draw(frame)
+
+        val cam = frame.camera
+        tracking = cam.trackingState == TrackingState.TRACKING
+        if (!tracking) {
+            overlay.items = emptyList()
+            overlay.locked = false
+            overlay.postInvalidate()
+            val hint = when (cam.trackingFailureReason) {
+                TrackingFailureReason.INSUFFICIENT_LIGHT -> "Too dark — turn on more light"
+                TrackingFailureReason.EXCESSIVE_MOTION -> "Moving too fast — slow down"
+                TrackingFailureReason.INSUFFICIENT_FEATURES -> "Point at something with more detail or texture"
+                TrackingFailureReason.CAMERA_UNAVAILABLE -> "Camera unavailable"
+                else -> "Move your phone slowly side to side to start"
+            }
+            updateTexts("—", "", hint)
+            return
+        }
+
+        cam.getViewMatrix(viewM, 0)
+        cam.getProjectionMatrix(projM, 0, 0.05f, 300f)
+        Matrix.multiplyMM(vpM, 0, projM, 0, viewM, 0)
+        val pose = cam.displayOrientedPose
+        camPos[0] = pose.tx(); camPos[1] = pose.ty(); camPos[2] = pose.tz()
+        val z = pose.zAxis
+        val n = sqrt(z[0] * z[0] + z[1] * z[1] + z[2] * z[2])
+        camDir[0] = -z[0] / n; camDir[1] = -z[1] / n; camDir[2] = -z[2] / n
+
+        frameNo++
+        if (frameNo % 15L == 0L) updateFloor(s)
+        hitTest(frame)
+        computeTarget()
+        buildOverlay()
+    }
+
+    // ------------------------------------------------------------------ geometry
+
+    private fun updateFloor(s: Session) {
+        var minY: Float? = null
+        for (pl in s.getAllTrackables(Plane::class.java)) {
+            if (pl.trackingState != TrackingState.TRACKING) continue
+            if (pl.type != Plane.Type.HORIZONTAL_UPWARD_FACING) continue
+            if (pl.subsumedBy != null) continue
+            val y = pl.centerPose.ty()
+            if (y > camPos[1] - 0.3f) continue   // tables at chest height are not the floor
+            if (minY == null || y < minY) minY = y
+        }
+        val f = floorY
+        if (minY != null && (f == null || minY < f - 0.08f)) floorY = minY
+    }
+
+    private fun hitTest(frame: Frame) {
+        hit = null
+        hitFlat = false
+        val results = try { frame.hitTest(viewW / 2f, viewH / 2f) } catch (e: Exception) { return }
+        for (r in results) {
+            val t = r.trackable
+            val ok = when (t) {
+                is Plane -> t.trackingState == TrackingState.TRACKING && t.isPoseInPolygon(r.hitPose)
+                is DepthPoint -> t.trackingState == TrackingState.TRACKING
+                is Point -> t.trackingState == TrackingState.TRACKING
+                else -> false
+            }
+            if (!ok) continue
+            val p = r.hitPose
+            hit = floatArrayOf(p.tx(), p.ty(), p.tz())
+            val ny = p.yAxis[1]
+            hitFlat = (t is Plane && t.type == Plane.Type.HORIZONTAL_UPWARD_FACING) || (t is DepthPoint && ny > 0.85f)
+            if (hitFlat && p.ty() < camPos[1] - 0.3f) {
+                val y = p.ty()
+                val f = floorY
+                if (f == null || y < f - 0.08f) floorY = y
+                else if (abs(y - f) < 0.08f) floorY = f * 0.9f + y * 0.1f
+            }
+            break
+        }
+    }
+
+    private fun rayFloor(y: Float): FloatArray? {
+        if (camDir[1] > -0.02f) return null
+        val t = (y - camPos[1]) / camDir[1]
+        if (t <= 0f || t > 150f) return null
+        return floatArrayOf(camPos[0] + camDir[0] * t, camPos[1] + camDir[1] * t, camPos[2] + camDir[2] * t)
+    }
+
+    /** Where the aim ray meets the upright plane through [base] that faces the camera. */
+    private fun rayVertical(base: FloatArray): FloatArray? {
+        var nx = camPos[0] - base[0]
+        var nz = camPos[2] - base[2]
+        val l = hypot(nx, nz)
+        if (l < 0.01f) return null
+        nx /= l; nz /= l
+        val den = nx * camDir[0] + nz * camDir[2]
+        if (abs(den) < 1e-4f) return null
+        val t = (nx * (base[0] - camPos[0]) + nz * (base[2] - camPos[2])) / den
+        if (t <= 0f || t > 300f) return null
+        return floatArrayOf(camPos[0] + camDir[0] * t, camPos[1] + camDir[1] * t, camPos[2] + camDir[2] * t)
+    }
+
+    private fun farFloor(): FloatArray? {
+        val f = floorY ?: return null
+        return rayFloor(f)
+    }
+
+    private fun pos(a: Anchor): FloatArray {
+        val p = a.pose
+        return floatArrayOf(p.tx(), p.ty(), p.tz())
+    }
+
+    private fun dist(a: FloatArray, b: FloatArray): Float {
+        val dx = a[0] - b[0]; val dy = a[1] - b[1]; val dz = a[2] - b[2]
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    private fun hdist(a: FloatArray, b: FloatArray): Float = hypot(a[0] - b[0], a[2] - b[2])
+
+    private fun nearestCorner(): FloatArray? {
+        var best: FloatArray? = null
+        var bestA = Float.MAX_VALUE
+        val fl = hypot(camDir[0], camDir[2])
+        if (fl < 1e-4f) return pos(corners[0])
+        val fx = camDir[0] / fl
+        val fz = camDir[2] / fl
+        for (c in corners) {
+            val p = pos(c)
+            var vx = p[0] - camPos[0]
+            var vz = p[2] - camPos[2]
+            val vl = hypot(vx, vz)
+            if (vl < 0.01f) continue
+            vx /= vl; vz /= vl
+            val ang = acos(max(-1f, min(1f, vx * fx + vz * fz)))
+            if (ang < bestA) { bestA = ang; best = p }
+        }
+        return best
+    }
+
+    private fun computeTarget() {
+        target = null
+        targetTop = null
+        snapClose = false
+        ceilingBase = null
+        val up = camDir[1] > -0.12f
+        when (mode) {
+            "measure" -> {
+                val first = mFirst
+                if (first == null) {
+                    target = hit ?: farFloor()
+                } else {
+                    val a = pos(first)
+                    val v = rayVertical(a)
+                    val h = hit
+                    var hitOk = h != null
+                    val f = floorY
+                    if (h != null && up && hitFlat && f != null && abs(h[1] - f) < 0.1f) hitOk = false
+                    if (h != null && hitOk && up && v != null && hdist(h, v) > 0.5f) hitOk = false
+                    target = if (hitOk) h else if (up && v != null) v else (farFloor() ?: v)
+                }
+            }
+            "height" -> {
+                val b = hBase
+                if (b == null) {
+                    val g = farFloor()
+                    val h = hit
+                    target = if (h != null && hitFlat) h else (g ?: h)
+                    val f = floorY
+                    val t = target
+                    if (t != null && f != null) t[1] = f
+                } else {
+                    val base = pos(b)
+                    val v = rayVertical(base)
+                    if (v != null) {
+                        target = v
+                        targetTop = floatArrayOf(base[0], max(v[1], base[1]), base[2])
+                    }
+                }
+            }
+            else -> { // room
+                if (closed) {
+                    val c = nearestCorner()
+                    if (c != null) {
+                        val v = rayVertical(c)
+                        if (v != null) {
+                            target = v
+                            ceilingBase = c
+                            targetTop = floatArrayOf(c[0], max(v[1], c[1]), c[2])
+                        }
+                    }
+                } else if (corners.isNotEmpty()) {
+                    var p = rayFloor(roomFloorY)
+                    if (p != null && corners.size >= 3 && dist(p, pos(corners[0])) < 0.15f) {
+                        p = pos(corners[0])
+                        snapClose = true
+                    }
+                    target = p
+                } else {
+                    val h = hit
+                    target = if (h != null && hitFlat) h else farFloor()
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ actions (GL thread)
+
+    private fun anchorAt(p: FloatArray): Anchor? {
+        val s = session ?: return null
+        return try { s.createAnchor(Pose.makeTranslation(p[0], p[1], p[2])) } catch (e: Exception) { null }
+    }
+
+    private fun addPoint() {
+        if (!tracking) { toast("Move the phone slowly until tracking starts"); return }
+        val t = target
+        if (t == null) {
+            toast(if (mode == "height" || corners.isEmpty()) "Aim at the floor first — move the phone slowly to find it" else "No surface found — move the phone slowly")
+            return
+        }
+        when (mode) {
+            "measure" -> {
+                val first = mFirst
+                if (first == null) {
+                    mFirst = anchorAt(t)
+                } else {
+                    val b = anchorAt(t) ?: return
+                    measures.add(first to b)
+                    mFirst = null
+                    haptic()
+                }
+            }
+            "height" -> {
+                val base = hBase
+                if (base == null) {
+                    hBase = anchorAt(t)
+                } else {
+                    val top = targetTop ?: return
+                    val h = max(0f, top[1] - pos(base)[1])
+                    if (h < 0.02f) { toast("Tilt up to the top first"); return }
+                    heights.add(base to h)
+                    lastHeight = h
+                    hBase = null
+                    haptic()
+                }
+            }
+            else -> {
+                if (closed) {
+                    val top = targetTop ?: return
+                    val c = ceilingBase ?: return
+                    finishRoom(top[1] - c[1])
+                    return
+                }
+                if (snapClose) { closeRoom(); return }
+                if (corners.isEmpty()) roomFloorY = t[1]
+                val a = anchorAt(floatArrayOf(t[0], roomFloorY, t[2])) ?: return
+                corners.add(a)
+                haptic()
+            }
+        }
+    }
+
+    private fun closeRoom() {
+        if (corners.size < 3) { toast("Tap at least 3 corners first"); return }
+        closed = true
+        haptic()
+    }
+
+    private fun undo() {
+        when (mode) {
+            "measure" -> {
+                val f = mFirst
+                if (f != null) { f.detach(); mFirst = null }
+                else if (measures.isNotEmpty()) { val m = measures.removeAt(measures.size - 1); m.first.detach(); m.second.detach() }
+            }
+            "height" -> {
+                val b = hBase
+                if (b != null) { b.detach(); hBase = null }
+                else if (heights.isNotEmpty()) { heights.removeAt(heights.size - 1).first.detach() }
+            }
+            else -> {
+                if (closed) closed = false
+                else if (corners.isNotEmpty()) corners.removeAt(corners.size - 1).detach()
+            }
+        }
+    }
+
+    private fun done() {
+        when (mode) {
+            "measure" -> {
+                mFirst?.detach(); mFirst = null
+                for (m in measures) { m.first.detach(); m.second.detach() }
+                measures.clear()
+            }
+            "height" -> {
+                hBase?.detach(); hBase = null
+                for (h in heights) h.first.detach()
+                heights.clear()
+            }
+            else -> {
+                if (closed) {
+                    val lh = lastHeight
+                    finishRoom(if (lh != null && lh > 1.8f && lh < 6f) lh else 2.44f)
+                } else closeRoom()
+            }
+        }
+    }
+
+    private fun finishRoom(h: Float) {
+        if (h < 1.5f || h > 10f) { toast("That height looks off — aim at the ceiling again, or tap Skip"); return }
+        val pts = corners.map { pos(it) }
+        val o = pts[0]
+        val a = atan2(pts[1][2] - o[2], pts[1][0] - o[0])
+        val c = cos(-a)
+        val s = sin(-a)
+        val arr = JSONArray()
+        for (p in pts) {
+            val x = p[0] - o[0]
+            val z = p[2] - o[2]
+            val xr = x * c - z * s
+            val zr = x * s + z * c
+            val pair = JSONArray()
+            pair.put(Math.round(xr * 10000.0) / 10000.0)
+            pair.put(Math.round(zr * 10000.0) / 10000.0)
+            arr.put(pair)
+        }
+        val json = JSONObject()
+        json.put("points", arr)
+        json.put("height", Math.round(h * 1000.0) / 1000.0)
+        runOnUiThread {
+            setResult(RESULT_OK, Intent().putExtra("room", json.toString()))
+            finish()
+        }
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    private fun clip(p: FloatArray): FloatArray {
+        val v = floatArrayOf(p[0], p[1], p[2], 1f)
+        val out = FloatArray(4)
+        Matrix.multiplyMV(out, 0, vpM, 0, v, 0)
+        return out
+    }
+
+    private fun toScreen(c: FloatArray): FloatArray =
+        floatArrayOf((c[0] / c[3] + 1f) / 2f * viewW, (1f - c[1] / c[3]) / 2f * viewH)
+
+    private val NEAR = 0.06f
+
+    private fun project(p: FloatArray): FloatArray? {
+        val c = clip(p)
+        if (c[3] < NEAR) return null
+        return toScreen(c)
+    }
+
+    private fun lineItem(out: MutableList<DrawItem>, a: FloatArray, b: FloatArray, color: Int, dashed: Boolean = false) {
+        var ca = clip(a)
+        var cb = clip(b)
+        if (ca[3] < NEAR && cb[3] < NEAR) return
+        if (ca[3] < NEAR || cb[3] < NEAR) {
+            val t = (NEAR - ca[3]) / (cb[3] - ca[3])
+            val m = FloatArray(4) { i -> ca[i] + (cb[i] - ca[i]) * t }
+            if (ca[3] < NEAR) ca = m else cb = m
+        }
+        val sa = toScreen(ca)
+        val sb = toScreen(cb)
+        out.add(DrawItem(DrawItem.LINE, sa[0], sa[1], sb[0], sb[1], color, null, dashed))
+    }
+
+    private fun dotItem(out: MutableList<DrawItem>, p: FloatArray, color: Int) {
+        val s = project(p) ?: return
+        out.add(DrawItem(DrawItem.DOT, s[0], s[1], color = color))
+    }
+
+    private fun labelItem(out: MutableList<DrawItem>, a: FloatArray, b: FloatArray, text: String, color: Int) {
+        val m = floatArrayOf((a[0] + b[0]) / 2f, (a[1] + b[1]) / 2f + 0.03f, (a[2] + b[2]) / 2f)
+        val s = project(m) ?: return
+        out.add(DrawItem(DrawItem.LABEL, s[0], s[1], color = color, text = text))
+    }
+
+    private fun parts(a: FloatArray, b: FloatArray): String {
+        val v = abs(b[1] - a[1])
+        val h = hdist(a, b)
+        return if (v > 0.05f && h > 0.05f) "↔ ${fmt(h)}    ↕ ${fmt(v)}" else ""
+    }
+
+    private fun buildOverlay() {
+        val out = ArrayList<DrawItem>()
+        var read = "—"
+        var sub = ""
+        var hint: String
+        val t = target
+
+        when (mode) {
+            "measure" -> {
+                for ((a, b) in measures) {
+                    val pa = pos(a); val pb = pos(b)
+                    lineItem(out, pa, pb, PURPLE_LINE)
+                    dotItem(out, pa, PURPLE); dotItem(out, pb, PURPLE)
+                    labelItem(out, pa, pb, fmt(dist(pa, pb)), PURPLE)
+                }
+                val first = mFirst
+                if (first != null) {
+                    val pa = pos(first)
+                    dotItem(out, pa, PURPLE)
+                    if (t != null) {
+                        lineItem(out, pa, t, Color.WHITE, true)
+                        val d = dist(pa, t)
+                        labelItem(out, pa, t, fmt(d), PURPLE)
+                        read = fmt(d)
+                        sub = parts(pa, t)
+                    }
+                    hint = "Aim at the end point and tap +. Any angle works — floor, wall, door top."
+                } else {
+                    if (measures.isNotEmpty()) {
+                        val (a, b) = measures[measures.size - 1]
+                        read = fmt(dist(pos(a), pos(b)))
+                        sub = parts(pos(a), pos(b))
+                    }
+                    hint = "Aim at the start point and tap +"
+                }
+            }
+            "height" -> {
+                for ((a, h) in heights) {
+                    val pa = pos(a)
+                    val pb = floatArrayOf(pa[0], pa[1] + h, pa[2])
+                    lineItem(out, pa, pb, GOLD_LINE)
+                    dotItem(out, pa, GOLD); dotItem(out, pb, GOLD)
+                    labelItem(out, pa, pb, fmt(h), GOLD)
+                }
+                val base = hBase
+                val top = targetTop
+                if (base != null) {
+                    val pa = pos(base)
+                    dotItem(out, pa, GOLD)
+                    if (top != null) {
+                        lineItem(out, pa, top, Color.WHITE, true)
+                        val h = top[1] - pa[1]
+                        labelItem(out, pa, top, fmt(h), GOLD)
+                        read = fmt(h)
+                        sub = "base is ${fmt(hdist(pa, camPos))} away"
+                    }
+                    hint = "Tilt up to the very top (door top, ceiling, roof) and tap +"
+                } else {
+                    if (heights.isNotEmpty()) read = fmt(heights[heights.size - 1].second)
+                    hint = "Aim at the floor right at the base (bottom of the door or wall) and tap +"
+                }
+            }
+            else -> {
+                val pts = corners.map { pos(it) }
+                for (i in 1 until pts.size) {
+                    lineItem(out, pts[i - 1], pts[i], GREEN_LINE)
+                    labelItem(out, pts[i - 1], pts[i], fmt(dist(pts[i - 1], pts[i])), GREEN)
+                }
+                if (closed && pts.size >= 3) {
+                    lineItem(out, pts[pts.size - 1], pts[0], GREEN_LINE)
+                    labelItem(out, pts[pts.size - 1], pts[0], fmt(dist(pts[pts.size - 1], pts[0])), GREEN)
+                }
+                for (p in pts) dotItem(out, p, GREEN)
+                if (closed) {
+                    val c = ceilingBase
+                    val top = targetTop
+                    if (c != null && top != null) {
+                        lineItem(out, c, top, Color.WHITE, true)
+                        val h = top[1] - c[1]
+                        labelItem(out, c, top, fmt(h), GOLD)
+                        read = "Ceiling " + fmt(h)
+                    }
+                    hint = "Aim at the ceiling straight above any corner and tap +  (or Skip)"
+                } else if (pts.isNotEmpty() && t != null) {
+                    val last = pts[pts.size - 1]
+                    lineItem(out, last, t, Color.WHITE, true)
+                    labelItem(out, last, t, fmt(dist(last, t)), GREEN)
+                    read = if (snapClose) "Close room ✓" else fmt(dist(last, t))
+                    if (pts.size >= 2 && !snapClose) lineItem(out, t, pts[0], 0x996CC49A.toInt(), true)
+                    hint = if (pts.size < 3) "Next corner — go around the room in order, then tap +"
+                    else "Next corner, or tap Close room when you've done them all"
+                } else {
+                    hint = if (pts.isEmpty()) "Aim at a floor corner of the room and tap +" else "Aim at the floor"
+                    if (pts.isNotEmpty()) read = "${pts.size} corners"
+                }
+            }
+        }
+
+        if (t != null && !(mode == "height" && hBase != null) && !(mode == "room" && closed)) {
+            val s = project(t)
+            if (s != null) out.add(DrawItem(DrawItem.RING, s[0], s[1], color = if (hit != null) GREEN_LINE else Color.WHITE))
+        }
+        if (t == null && mode != "room") hint = if (floorY == null) "Point at the floor and move slowly until it's found" else hint
+
+        overlay.items = out
+        overlay.locked = hit != null
+        overlay.postInvalidate()
+        updateTexts(read, sub, hint)
+    }
+
+    private fun updateTexts(read: String, sub: String, hint: String) {
+        val doneLabel = when (mode) {
+            "room" -> if (closed) "Skip" else "Close room"
+            else -> "Clear"
+        }
+        if (read == lastRead && sub == lastSub && hint == lastHint && doneLabel == lastDone) return
+        lastRead = read; lastSub = sub; lastHint = hint; lastDone = doneLabel
+        runOnUiThread {
+            tvRead.text = read
+            tvSub.text = sub
+            tvSub.visibility = if (sub.isEmpty()) View.GONE else View.VISIBLE
+            tvHint.text = hint
+            btnDone.text = doneLabel
+        }
+    }
+
+    // ------------------------------------------------------------------ units
+
+    private fun fmt(m: Float): String {
+        if (metric) {
+            return if (m < 1f) String.format("%.1f cm", m * 100f) else String.format("%.2f m", m)
+        }
+        val q = (m / 0.0254 * 4.0).roundToLong() / 4.0
+        val ft = floor(q / 12.0 + 1e-9).toInt()
+        val inch = q - ft * 12
+        val whole = floor(inch + 1e-9).toInt()
+        val frac = ((inch - whole) * 4.0).roundToLong()
+        val fr = when (frac) { 1L -> "¼"; 2L -> "½"; 3L -> "¾"; else -> "" }
+        val s = (if (whole != 0 || fr.isEmpty()) whole.toString() else "") + fr + "\""
+        return if (ft > 0) "$ft' $s" else s
+    }
+}

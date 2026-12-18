@@ -1,0 +1,62 @@
+name: Build Android app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Copy the web screens into the app
+        run: |
+          mkdir -p android/app/src/main/assets/web
+          cp -r index.html manifest.webmanifest icon-192.png icon-512.png apple-touch-icon.png vendor android/app/src/main/assets/web/
+
+      - name: Build APK
+        id: build
+        run: |
+          cd android
+          set -o pipefail
+          gradle assembleRelease --no-daemon --stacktrace --console=plain 2>&1 | tee ../build.log
+          cp app/build/outputs/apk/release/app-release.apk ../RoomMeasure.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Room Measure 5.0.${{ github.run_number }}
+          body: Room Measure Android app, build ${{ github.run_number }}. Download RoomMeasure.apk below and open it on your phone to install.
+          files: RoomMeasure.apk
+          make_latest: true
+
+      - name: Save build log
+        if: always()
+        run: |
+          mkdir -p /tmp/log
+          cp build.log /tmp/log/build.log 2>/dev/null || echo "no build log" > /tmp/log/build.log
+          echo "status=${{ job.status }} build=${{ steps.build.outcome }} run=${{ github.run_number }} sha=${{ github.sha }}" > /tmp/log/status.txt
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          git checkout --orphan build-logs
+          git rm -rf -q . || true
+          rm -rf android vendor .github || true
+          cp /tmp/log/* .
+          git add build.log status.txt
+          git commit -q -m "Build log ${{ github.run_number }}"
+          git push -f origin build-logs
