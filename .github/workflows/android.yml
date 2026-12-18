@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -44,6 +46,17 @@ jobs:
           body: Room Measure Android app, build ${{ github.run_number }}. Download RoomMeasure.apk below and open it on your phone to install.
           files: RoomMeasure.apk
           make_latest: true
+
+      - name: Put a copy on the website (direct download link)
+        run: |
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          mkdir -p download
+          cp RoomMeasure.apk download/RoomMeasure.apk
+          git add download/RoomMeasure.apk
+          git commit -q -m "App download ${{ github.run_number }} [skip ci]" || true
+          git pull -q --rebase origin main || true
+          git push -q origin HEAD:main
 
       - name: Save build log
         if: always()
