@@ -125,6 +125,7 @@
     </div>
     <h2>Saved rooms</h2>
     <div id="roomList" class="wrap" style="gap:10px"></div>
+    <p class="muted" style="font-size:12px;margin:0" id="ver"></p>
     <p class="muted" style="font-size:13px">Tips: good light helps. Move the phone slowly side to side until the floor is found. Plain, shiny or very dark floors are harder to track.</p>
   </div>
 </div>
@@ -327,7 +328,7 @@ $('#rectDlg').addEventListener('close', () => {
 let renderer, scene, camera, arGroup, reticle, aimRing, session = null, hitSource = null, xrRef = null;
 let mode = store.get('rm.mode', 'measure');
 const viewerPos = new THREE.Vector3(), viewerDir = new THREE.Vector3();
-let lastHit = null, lastHitFlat = false, tracking = false;
+let lastHit = null, lastHitFlat = false, tracking = false, floorY = null, projected = false;
 const COL = { measure: 0x3b82f6, height: 0xf97316, plan: 0x14b8a6, white: 0xffffff };
 
 // state
@@ -405,7 +406,7 @@ function resetAR(){
     const keep = preview ? [preview.seg, preview.label, preview.seg2, preview.label2] : [];
     removeObjs(arGroup.children.filter(o => !keep.includes(o)));
   }
-  mFirst = null; measures = []; hBase = null; heights = []; plan = null; lastHit = null; tracking = false;
+  mFirst = null; measures = []; hBase = null; heights = []; plan = null; lastHit = null; tracking = false; floorY = null;
   hidePreview();
 }
 
@@ -413,7 +414,7 @@ function resetAR(){
 function rayFloor(y){
   if (viewerDir.y > -0.03) return null;
   const t = (y - viewerPos.y) / viewerDir.y;
-  if (t <= 0 || t > 15) return null;
+  if (t <= 0 || t > 40) return null;
   return viewerPos.clone().addScaledVector(viewerDir, t);
 }
 function rayVertical(base){
@@ -465,11 +466,13 @@ function updateUI(){
 }
 
 function computeTarget(){
-  target = null; targetInfo = null;
-  if (mode === 'measure'){ target = lastHit; }
+  target = null; targetInfo = null; projected = false;
+  // beyond the scanned area: extend the known floor as far as you can aim
+  const farFloor = () => { if (floorY === null) return null; const p = rayFloor(floorY); if (p) projected = true; return p; };
+  if (mode === 'measure'){ target = lastHit || farFloor(); }
   else if (mode === 'height'){
     if (hBase){ const p = rayVertical(hBase.p); if (p) { target = p; targetInfo = { top: new THREE.Vector3(hBase.p.x, Math.max(p.y, hBase.p.y), hBase.p.z) }; } }
-    else target = lastHit;
+    else target = lastHit || farFloor();
   } else {
     if (plan && plan.closed){
       const c = nearestCorner(plan.pts);
@@ -478,14 +481,14 @@ function computeTarget(){
       let p = rayFloor(plan.floorY);
       if (p && plan.pts.length >= 3 && p.distanceTo(plan.pts[0]) < 0.15){ p = plan.pts[0].clone(); targetInfo = { snap: true }; }
       target = p;
-    } else target = lastHitFlat ? lastHit : null;
+    } else target = lastHitFlat ? lastHit : farFloor();
   }
 }
 
 function updatePreview(){
   hidePreview(); aimRing.visible = false;
   let txt = '—';
-  if (target && !(mode === 'height' && hBase) && !(mode === 'plan' && plan?.closed)){ aimRing.position.copy(target); aimRing.visible = true; }
+  if (target && !(mode === 'height' && hBase) && !(mode === 'plan' && plan?.closed)){ aimRing.position.copy(target); aimRing.visible = true; aimRing.scale.setScalar(projected ? Math.max(1, target.distanceTo(viewerPos)/2) : 1); }
   if (mode === 'measure' && mFirst && target){
     setSeg(preview.seg, mFirst.p, target); const d = mFirst.p.distanceTo(target);
     setLabel(preview.label, fmtLen(d), mid(mFirst.p, target)); txt = fmtLen(d);
@@ -511,7 +514,7 @@ function updatePreview(){
   $('#readout').textContent = txt;
 }
 
-let lastHintState = '';
+let lastHintState = '', arStart = 0, slowHinted = false;
 function onXRFrame(t, frame){
   const ref = renderer.xr.getReferenceSpace();
   const vp = frame.getViewerPose(ref);
@@ -529,10 +532,16 @@ function onXRFrame(t, frame){
         reticle.matrix.fromArray(pose.transform.matrix); reticle.visible = true;
         lastHit = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
         const e = reticle.matrix.elements; lastHitFlat = e[5] > 0.8;   // surface normal pointing up
+        if (lastHitFlat){
+          if (floorY === null || lastHit.y < floorY - 0.08) floorY = lastHit.y;          // a lower flat surface is the real floor
+          else if (Math.abs(lastHit.y - floorY) < 0.08) floorY = floorY*0.9 + lastHit.y*0.1; // refine
+        }
         if (!tracking){ tracking = true; updateUI(); }
       }
     }
   }
+  if (!tracking && !slowHinted && performance.now() - arStart > 8000){ slowHinted = true;
+    $('#hint').textContent = 'Still looking for a surface… aim at textured ground or floor, keep 1–2 m away, and sweep slowly side to side'; }
   computeTarget(); updatePreview();
   const hs = mode + (target ? 1 : 0);
   if (hs !== lastHintState){ lastHintState = hs; $('#addBtn').style.opacity = target ? 1 : .55; }
@@ -628,8 +637,11 @@ $('#doneBtn').onclick = doneBtn;
 $('#exitBtn').onclick = () => session?.end();
 $('#overlay').addEventListener('beforexrselect', e => { if (e.target.closest('button')) e.preventDefault(); });
 
+function arError(msg){ const n = $('#arNote'); n.innerHTML = msg; n.classList.remove('hidden'); n.scrollIntoView({block:'start'}); }
 async function startAR(){
-  if (!arSupported){ toast('Camera measuring needs Chrome on an ARCore Android phone'); return; }
+  const ua = navigator.userAgent;
+  if (/SamsungBrowser/i.test(ua)){ arError('You’re in <b>Samsung Internet</b>. Camera measuring only works in <b>Chrome</b>. Open this link in Chrome instead.'); return; }
+  if (!navigator.xr){ arError('This browser has no camera-measuring support (WebXR). Open the link in <b>Chrome</b> on your Android phone.<br><small>' + ua + '</small>'); return; }
   if (!renderer) initAR();
   resetAR();
   $('#overlay').classList.remove('hidden');
@@ -639,12 +651,20 @@ async function startAR(){
     });
   } catch(e){
     $('#overlay').classList.add('hidden'); session = null;
-    toast('Couldn’t start the camera: ' + (e.message || e)); return;
+    arError('Couldn’t start camera measuring.<br><b>' + (e.name || '') + ':</b> ' + (e.message || e) +
+      '<br>Check that <b>Google Play Services for AR</b> is installed and updated in the Play Store, and that Chrome has camera permission.');
+    return;
   }
-  renderer.xr.setReferenceSpaceType('local');
-  await renderer.xr.setSession(session);
-  const viewer = await session.requestReferenceSpace('viewer');
-  hitSource = await session.requestHitTestSource({ space: viewer });
+  try {
+    renderer.xr.setReferenceSpaceType('local');
+    await renderer.xr.setSession(session);
+    const viewer = await session.requestReferenceSpace('viewer');
+    hitSource = await session.requestHitTestSource({ space: viewer });
+  } catch(e){
+    try { await session.end(); } catch(_){}
+    arError('Camera started but tracking failed.<br><b>' + (e.name || '') + ':</b> ' + (e.message || e)); return;
+  }
+  arStart = performance.now(); slowHinted = false;
   session.addEventListener('select', addPoint);   // tapping the screen also adds a point
   session.addEventListener('end', onSessionEnd);
   $('#arCanvas').style.visibility = 'visible';
@@ -958,6 +978,7 @@ $('#v3Back').onclick = close3D;
 
 window.addEventListener('resize', () => { if (!$('#plan').classList.contains('hidden') && cur) drawPlan($('#planCanvas'), cur); });
 
+$('#ver').textContent = 'Version 2.2 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
 renderHome();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
