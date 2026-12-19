@@ -1064,8 +1064,9 @@ function openPlan(id){
   const wl = $('#wallList'); wl.innerHTML = '';
   cur.points.forEach((p, i) => {
     const q = cur.points[(i+1) % cur.points.length];
-    const d = document.createElement('div');
-    d.innerHTML = `<span>Wall ${i+1}</span><b>${fmtLen(Math.hypot(q[0]-p[0], q[1]-p[1]))}</b>`; wl.appendChild(d);
+    const d = document.createElement('div'); d.style.cursor = 'pointer';
+    d.innerHTML = `<span>Wall ${i+1} <small class="muted">✎ tap to correct</small></span><b>${fmtLen(Math.hypot(q[0]-p[0], q[1]-p[1]))}</b>`;
+    d.onclick = () => editWall(i); wl.appendChild(d);
   });
   requestAnimationFrame(() => drawPlan($('#planCanvas'), cur));
 }
@@ -1132,6 +1133,7 @@ function drawPlan(cv, room, opts = {}){
   const s = Math.min((W - 2*pad)/Math.max(maxx-minx, .01), (H - top - 2*pad)/Math.max(maxz-minz, .01));
   const ox = (W - (maxx-minx)*s)/2, oz = top + (H - top - (maxz-minz)*s)/2;
   const P = ([x,z]) => [ox + (x-minx)*s, oz + (z-minz)*s];
+  cv._map = { ox, oz, s, minx, minz };
   // grid (1 m or 1 ft)
   const step = (units === 'metric' ? 1 : 0.3048) * s;
   if (step > 8){
@@ -1187,6 +1189,48 @@ function drawPlan(cv, room, opts = {}){
   g.fillStyle = 'rgba(29,39,51,.55)'; g.font = `700 ${fs*1.1}px system-ui, sans-serif`;
   if (!(room.furniture||[]).length) g.fillText(fmtArea(Math.abs(polyArea(pts))), cx, cy);
 }
+
+/* ---- correct a wall with a tape-measured length ---- */
+function parseLen(v){
+  const nums = (v || '').match(/[\d.]+/g); if (!nums) return NaN;
+  if (units === 'metric') return parseFloat(nums[0]) * (/cm/i.test(v) ? 0.01 : 1);
+  if (nums.length >= 2) return (parseFloat(nums[0])*12 + parseFloat(nums[1])) * 0.0254;
+  return /"|in/i.test(v) && !/'/.test(v) ? parseFloat(nums[0])*0.0254 : parseFloat(nums[0])*0.3048;
+}
+function isRect(P){
+  if (P.length !== 4) return false;
+  for (let i = 0; i < 4; i++){ const a = P[(i+3)%4], b = P[i], c = P[(i+1)%4];
+    const v1 = [a[0]-b[0], a[1]-b[1]], v2 = [c[0]-b[0], c[1]-b[1]];
+    const cos = (v1[0]*v2[0] + v1[1]*v2[1]) / (Math.hypot(...v1)*Math.hypot(...v2));
+    if (Math.abs(cos) > 0.06) return false; }   // within ~3.5° of square
+  return true;
+}
+function editWall(i){
+  const P = cur.points, n = P.length, p = P[i], q = P[(i+1)%n], curL = Math.hypot(q[0]-p[0], q[1]-p[1]);
+  const v = prompt(`Wall ${i+1} measures ${fmtLen(curL)}.\nType the real length ${units === 'metric' ? 'in meters (e.g. 4.25)' : "in feet and inches (e.g. 13 6 for 13' 6\")"}:`);
+  const L = parseLen(v); if (!(L > 0.2 && L < 100)) return;
+  if (isRect(P)){
+    // exact: slide the far side of the room so this wall and the one opposite get the new length
+    const ux = (q[0]-p[0])/curL, uz = (q[1]-p[1])/curL, dl = L - curL;
+    for (const k of [(i+1)%n, (i+2)%n]) P[k] = [+(P[k][0] + ux*dl).toFixed(4), +(P[k][1] + uz*dl).toFixed(4)];
+    toast(`Wall ${i+1} and the wall opposite set to ${fmtLen(L)}`);
+  } else {
+    // other shapes: scale the whole room (fixes an overall size error)
+    const f = L / curL, [ox, oz] = P[0];
+    cur.points = P.map(([x, z]) => [+(ox + (x-ox)*f).toFixed(4), +(oz + (z-oz)*f).toFixed(4)]);
+    (cur.furniture || []).forEach(it => { it.x = +(ox + (it.x-ox)*f).toFixed(3); it.z = +(oz + (it.z-oz)*f).toFixed(3); });
+    toast(`Whole room scaled so wall ${i+1} is ${fmtLen(L)}`);
+  }
+  saveRooms(); openPlan(cur.id);
+}
+$('#planCanvas').addEventListener('click', e => {
+  const cv = $('#planCanvas'), m = cv._map; if (!m || !cur) return;
+  const b = cv.getBoundingClientRect(), x = (e.clientX - b.left - m.ox)/m.s + m.minx, z = (e.clientY - b.top - m.oz)/m.s + m.minz;
+  let best = -1, bd = Infinity;
+  cur.points.forEach((p, i) => { const q = cur.points[(i+1) % cur.points.length], dx = q[0]-p[0], dz = q[1]-p[1], L2 = dx*dx + dz*dz || 1;
+    const t = clampN(((x-p[0])*dx + (z-p[1])*dz)/L2, 0, 1), d = Math.hypot(x - (p[0]+dx*t), z - (p[1]+dz*t)); if (d < bd){ bd = d; best = i; } });
+  if (best >= 0 && bd*m.s < 30) editWall(best);
+});
 
 $('#planBack').onclick = () => { show('home'); renderHome(); };
 $('#renameBtn').onclick = () => { const n = prompt('Room name', cur.name); if (n && n.trim()){ cur.name = n.trim(); saveRooms(); openPlan(cur.id); } };
@@ -1428,7 +1472,7 @@ $('#v3Back').onclick = close3D;
 
 window.addEventListener('resize', () => { if (!$('#plan').classList.contains('hidden') && cur) drawPlan($('#planCanvas'), cur); });
 
-$('#ver').textContent = NATIVE ? 'Android app ' + NATIVE.version() : 'Web version 5.1 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
+$('#ver').textContent = NATIVE ? 'Android app ' + NATIVE.version() : 'Web version 5.2 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
 if (NATIVE){
   // in the Android app: AR is native; the tilt method is the secondary option
   $('#startArMeasure').textContent = 'Tilt method';
@@ -1436,6 +1480,23 @@ if (NATIVE){
   $('#tPh').style.bottom = 'calc(max(22px,env(safe-area-inset-bottom)) + 100px)';
 }
 const clampN = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function inPoly(P, x, z){ let inside = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++){ const [xi, zi] = P[i], [xj, zj] = P[j];
+    if ((zi > z) !== (zj > z) && x < (xj - xi)*(z - zi)/(zj - zi) + xi) inside = !inside; }
+  return inside; }
+/* inside: keep. Slightly outside (scan error): pull it in. Far outside (seen through a door or window): drop it. */
+function keepInside(P, it){
+  if (inPoly(P, it.x, it.z)) return true;
+  const sign = polyArea(P) > 0 ? 1 : -1; let best = null;
+  P.forEach((p, i) => { const q = P[(i+1) % P.length], dx = q[0]-p[0], dz = q[1]-p[1], L = Math.hypot(dx, dz); if (L < .1) return;
+    const t = clampN(((it.x-p[0])*dx + (it.z-p[1])*dz)/(L*L), 0, 1), px = p[0]+dx*t, pz = p[1]+dz*t, d = Math.hypot(it.x-px, it.z-pz);
+    if (!best || d < best.d) best = { d, px, pz, nx: -dz/L*sign, nz: dx/L*sign }; });
+  const wallItem = ['door','window','curtain'].includes(it.type);
+  if (!best || best.d > (wallItem ? 1.0 : 0.8)) return false;
+  const inset = wallItem ? 0.05 : Math.max(it.w, it.d)/2 * 0.6 + 0.1;
+  it.x = +(best.px + best.nx*inset).toFixed(3); it.z = +(best.pz + best.nz*inset).toFixed(3);
+  return true;
+}
 /* push items onto the nearest wall and turn them to face into the room */
 function placeAgainstWalls(points, items){
   const sign = polyArea(points) > 0 ? 1 : -1;
@@ -1464,7 +1525,9 @@ window.onNativeRoom = r => {
     if (o.h > .3 && ['xmastree','plant','shelf','fridge','curtain'].includes(type)) sz.h = +clampN(o.h, c.size.h*.6, c.size.h*1.5).toFixed(2);
     return { id: Math.random().toString(36).slice(2,8), type, label: o.label || c.name, x: o.x, z: o.z, rot: o.rot || 0, ...sz };
   });
-  placeAgainstWalls(r.points, items);
+  const kept = items.filter(it => keepInside(r.points, it));
+  placeAgainstWalls(r.points, kept);
+  items.length = 0; items.push(...kept);
   const room = newRoom(`Room ${rooms.length + 1}`, r.points, r.height || DEFAULT_H, items);
   openPlan(room.id);
   toast(items.length ? `Room saved · ${items.length} item${items.length > 1 ? 's' : ''} placed` : 'Room saved');

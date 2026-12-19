@@ -184,6 +184,14 @@ class SceneDetector {
             }
         }
         val pw = world ?: return
+        if (d != null) {
+            // depth sees the front surface; move back to roughly the middle of the object
+            val back = halfDepth(type)
+            val hx = pw[0] - c.camX
+            val hz = pw[2] - c.camZ
+            val hl = hypot(hx, hz)
+            if (hl > 0.2f && back > 0f) { pw[0] += hx / hl * back; pw[2] += hz / hl * back }
+        }
         val dist = hypot(pw[0] - c.camX, pw[2] - c.camZ)
         if (dist > 9f || dist < 0.3f) return
 
@@ -218,6 +226,19 @@ class SceneDetector {
                 found.add(Found(t, label, pw[0], pw[1], pw[2], estW, estH, fx, fz, conf))
             }
         }
+    }
+
+    private fun halfDepth(t: String): Float = when (t) {
+        "sofa", "armchair" -> 0.42f
+        "bedq" -> 0.9f
+        "dining" -> 0.4f
+        "coffee" -> 0.28f
+        "desk" -> 0.32f
+        "dresser", "shelf" -> 0.2f
+        "fridge" -> 0.35f
+        "xmastree" -> 0.4f
+        "plant", "lamp", "chair" -> 0.18f
+        else -> 0f   // TVs, doors, windows, curtains are thin
     }
 
     private fun mergeRadius(t: String): Float = when (t) {

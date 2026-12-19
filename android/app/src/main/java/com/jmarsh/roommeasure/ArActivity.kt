@@ -38,6 +38,7 @@ import java.nio.ByteOrder
 import org.json.JSONObject
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
@@ -116,6 +117,81 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
     private var closed = false
     private var lastHeight: Float? = null
 
+    // wall-based room scan: two taps on each wall, corners = where neighbouring walls meet
+    private val wallTaps = mutableListOf<Pair<Anchor, Anchor>>()
+    private var wallPending: Anchor? = null
+    private var squareUp = true
+    private var frozen: List<FloatArray>? = null     // room outline once it's closed
+
+    private class WLine(val px: Float, val pz: Float, val dx: Float, val dz: Float)
+
+    private fun floorLevel(): Float = floorY ?: (camPos[1] - 1.4f)
+
+    private fun wallLines(): List<WLine> {
+        val out = ArrayList<WLine>()
+        for ((a, b) in wallTaps) {
+            val pa = pos(a); val pb = pos(b)
+            val dx = pb[0] - pa[0]; val dz = pb[2] - pa[2]
+            val l = hypot(dx, dz)
+            if (l < 1e-3f) continue
+            out.add(WLine((pa[0] + pb[0]) / 2f, (pa[2] + pb[2]) / 2f, dx / l, dz / l))
+        }
+        if (!squareUp || out.size < 2) return out
+        // snap walls that are nearly square to each other onto exact 90° steps
+        var sx = 0.0; var sy = 0.0
+        for (l in out) { val a = atan2(l.dz.toDouble(), l.dx.toDouble()) * 4.0; sx += cos(a); sy += sin(a) }
+        val base = atan2(sy, sx) / 4.0
+        return out.map { l ->
+            val a = atan2(l.dz.toDouble(), l.dx.toDouble())
+            val k = Math.round((a - base) / (PI / 2.0))
+            val snapped = base + k * (PI / 2.0)
+            if (abs(a - snapped) < 12.0 * PI / 180.0) WLine(l.px, l.pz, cos(snapped).toFloat(), sin(snapped).toFloat()) else l
+        }
+    }
+
+    private fun meet(a: WLine, b: WLine): FloatArray? {
+        val den = a.dx * b.dz - a.dz * b.dx
+        if (abs(den) < 0.34f) return null      // closer than ~20° to parallel
+        val t = ((b.px - a.px) * b.dz - (b.pz - a.pz) * b.dx) / den
+        return floatArrayOf(a.px + a.dx * t, floorLevel(), a.pz + a.dz * t)
+    }
+
+    /** corners between consecutive walls; cyclic adds the one between the last and first wall */
+    private fun wallCorners(cyclic: Boolean): List<FloatArray?> {
+        val L = wallLines()
+        val out = ArrayList<FloatArray?>()
+        if (cyclic) out.add(if (L.size >= 2) meet(L[L.size - 1], L[0]) else null)
+        for (i in 1 until L.size) out.add(meet(L[i - 1], L[i]))
+        return out
+    }
+
+    private fun outline(): List<FloatArray> = frozen ?: corners.map { pos(it) }
+
+    private fun closeWalls() {
+        val n = wallTaps.size
+        if (n < 3) { toast("Mark at least 3 walls first (two taps on each)"); return }
+        val cs = wallCorners(true)
+        for (i in cs.indices) {
+            if (cs[i] == null) {
+                val a = if (i == 0) n else i
+                val b = if (i == 0) 1 else i + 1
+                toast("Walls $a and $b look parallel — did you skip the wall between them?")
+                return
+            }
+        }
+        frozen = cs.map { it!! }
+        closed = true
+        haptic()
+    }
+
+    private fun ceilingTarget() {
+        val c = nearestCorner() ?: return
+        val v = rayVertical(c) ?: return
+        target = v
+        ceilingBase = c
+        targetTop = floatArrayOf(c[0], max(v[1], c[1]), c[2])
+    }
+
     // furniture recognition (room scan only)
     private var detector: SceneDetector? = null
     private var sensorRot = 90
@@ -150,7 +226,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         kind = intent.getStringExtra("kind") ?: "measure"
         metric = (intent.getStringExtra("units") ?: "imperial") == "metric"
-        mode = if (kind == "room") "room" else "measure"
+        mode = if (kind == "room") "walls" else "measure"
         if (kind == "room") detector = SceneDetector()
 
         val root = FrameLayout(this)
@@ -179,11 +255,9 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         modesBg.cornerRadius = dp(40f).toFloat()
         modesRow.background = modesBg
         modesRow.setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
-        if (kind == "room") {
-            val chip = pill("Room scan", GREEN, 14f)
-            modesRow.addView(chip)
-        } else {
-            for ((key, label) in listOf("measure" to "Measure", "height" to "Height")) {
+        run {
+            val tabs = if (kind == "room") listOf("walls" to "Walls", "room" to "Corners") else listOf("measure" to "Measure", "height" to "Height")
+            for ((key, label) in tabs) {
                 val b = pill(label, Color.TRANSPARENT, 14f)
                 b.setOnClickListener { setMode(key) }
                 modeButtons.add(key to b)
@@ -264,7 +338,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         mode = m
         for ((key, b) in modeButtons) {
             val g = GradientDrawable()
-            g.setColor(if (key == m) PURPLE else Color.TRANSPARENT)
+            g.setColor(if (key == m) (if (kind == "room") GREEN else PURPLE) else Color.TRANSPARENT)
             g.cornerRadius = dp(40f).toFloat()
             b.background = g
         }
@@ -553,11 +627,12 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         var best: FloatArray? = null
         var bestA = Float.MAX_VALUE
         val fl = hypot(camDir[0], camDir[2])
-        if (fl < 1e-4f) return pos(corners[0])
+        val pts = outline()
+        if (pts.isEmpty()) return null
+        if (fl < 1e-4f) return pts[0]
         val fx = camDir[0] / fl
         val fz = camDir[2] / fl
-        for (c in corners) {
-            val p = pos(c)
+        for (p in pts) {
             var vx = p[0] - camPos[0]
             var vz = p[2] - camPos[2]
             val vl = hypot(vx, vz)
@@ -575,7 +650,9 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         snapClose = false
         ceilingBase = null
         val up = camDir[1] > -0.12f
+        if ((mode == "walls" || mode == "room") && closed) { ceilingTarget(); return }
         when (mode) {
+            "walls" -> target = hit
             "measure" -> {
                 val first = mFirst
                 if (first == null) {
@@ -609,18 +686,8 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                     }
                 }
             }
-            else -> { // room
-                if (closed) {
-                    val c = nearestCorner()
-                    if (c != null) {
-                        val v = rayVertical(c)
-                        if (v != null) {
-                            target = v
-                            ceilingBase = c
-                            targetTop = floatArrayOf(c[0], max(v[1], c[1]), c[2])
-                        }
-                    }
-                } else if (corners.isNotEmpty()) {
+            else -> { // room (corners)
+                if (corners.isNotEmpty()) {
                     var p = rayFloor(roomFloorY)
                     if (p != null && corners.size >= 3 && dist(p, pos(corners[0])) < 0.15f) {
                         p = pos(corners[0])
@@ -646,10 +713,29 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         if (!tracking) { toast("Move the phone slowly until tracking starts"); return }
         val t = target
         if (t == null) {
+            if (mode == "walls" && !closed) { toast("Point at the wall until the circle turns green"); return }
             toast(if (mode == "height" || corners.isEmpty()) "Aim at the floor first — move the phone slowly to find it" else "No surface found — move the phone slowly")
             return
         }
+        if ((mode == "walls" || mode == "room") && closed) {
+            val top = targetTop ?: return
+            val c = ceilingBase ?: return
+            finishRoom(top[1] - c[1])
+            return
+        }
         when (mode) {
+            "walls" -> {
+                val pend = wallPending
+                if (pend == null) {
+                    wallPending = anchorAt(t)
+                } else {
+                    if (hdist(pos(pend), t) < 0.4f) { toast("Move further along the same wall (at least 2 ft)"); return }
+                    val b = anchorAt(t) ?: return
+                    wallTaps.add(pend to b)
+                    wallPending = null
+                    haptic()
+                }
+            }
             "measure" -> {
                 val first = mFirst
                 if (first == null) {
@@ -676,12 +762,6 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 }
             }
             else -> {
-                if (closed) {
-                    val top = targetTop ?: return
-                    val c = ceilingBase ?: return
-                    finishRoom(top[1] - c[1])
-                    return
-                }
                 if (snapClose) { closeRoom(); return }
                 if (corners.isEmpty()) roomFloorY = t[1]
                 val a = anchorAt(floatArrayOf(t[0], roomFloorY, t[2])) ?: return
@@ -693,6 +773,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
 
     private fun closeRoom() {
         if (corners.size < 3) { toast("Tap at least 3 corners first"); return }
+        frozen = corners.map { val p = pos(it); floatArrayOf(p[0], roomFloorY, p[2]) }
         closed = true
         haptic()
     }
@@ -709,8 +790,14 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 if (b != null) { b.detach(); hBase = null }
                 else if (heights.isNotEmpty()) { heights.removeAt(heights.size - 1).first.detach() }
             }
+            "walls" -> {
+                val pend = wallPending
+                if (closed) { closed = false; frozen = null }
+                else if (pend != null) { pend.detach(); wallPending = null }
+                else if (wallTaps.isNotEmpty()) { val w = wallTaps.removeAt(wallTaps.size - 1); w.first.detach(); w.second.detach() }
+            }
             else -> {
-                if (closed) closed = false
+                if (closed) { closed = false; frozen = null }
                 else if (corners.isNotEmpty()) corners.removeAt(corners.size - 1).detach()
             }
         }
@@ -732,14 +819,15 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 if (closed) {
                     val lh = lastHeight
                     finishRoom(if (lh != null && lh > 1.8f && lh < 6f) lh else 2.44f)
-                } else closeRoom()
+                } else if (mode == "walls") closeWalls() else closeRoom()
             }
         }
     }
 
     private fun finishRoom(h: Float) {
         if (h < 1.5f || h > 10f) { toast("That height looks off — aim at the ceiling again, or tap Skip"); return }
-        val pts = corners.map { pos(it) }
+        val pts = outline()
+        if (pts.size < 3) return
         val o = pts[0]
         val a = atan2(pts[1][2] - o[2], pts[1][0] - o[0])
         val c = cos(-a)
@@ -843,7 +931,40 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         var hint: String
         val t = target
 
-        when (mode) {
+        when (if (mode == "walls" && closed) "room" else mode) {
+            "walls" -> {
+                // tapped spots and the wall line through each pair
+                for ((a, b) in wallTaps) { val pa = pos(a); val pb = pos(b); dotItem(out, pa, GREEN); dotItem(out, pb, GREEN); lineItem(out, pa, pb, 0x996CC49A.toInt(), true) }
+                // walls drawn on the floor, corner to corner, with lengths
+                val cs = wallCorners(false)
+                val fl = floorLevel()
+                val lines = wallLines()
+                for (i in lines.indices) {
+                    val l = lines[i]
+                    val start = if (i >= 1) cs.getOrNull(i - 1) else null
+                    val end = cs.getOrNull(i)
+                    val a = start ?: floatArrayOf(l.px - l.dx * 0.6f, fl, l.pz - l.dz * 0.6f)
+                    val b = end ?: floatArrayOf(l.px + l.dx * 0.6f, fl, l.pz + l.dz * 0.6f)
+                    lineItem(out, a, b, GREEN_LINE)
+                    if (start != null && end != null) labelItem(out, a, b, fmt(dist(a, b)), GREEN)
+                }
+                for (c in cs) if (c != null) dotItem(out, c, GOLD)
+                val pend = wallPending
+                if (pend != null) {
+                    val pa = pos(pend)
+                    dotItem(out, pa, GREEN)
+                    if (t != null) lineItem(out, pa, t, Color.WHITE, true)
+                    hint = "Now tap another spot further along the SAME wall"
+                    read = "Wall ${wallTaps.size + 1}"
+                } else {
+                    hint = if (wallTaps.isEmpty()) "Tap any clear spot on a wall (any height), then a second spot further along it. Sweep slowly so I can spot the furniture."
+                    else if (wallTaps.size < 3) "Next wall, going around the room in order: tap two spots on it"
+                    else "Next wall, or tap Close room when every wall is done"
+                    read = if (wallTaps.isEmpty()) "Walls" else "${wallTaps.size} wall${if (wallTaps.size > 1) "s" else ""}"
+                }
+                if (t == null) hint = "Point at a wall until the circle turns green"
+                sub = drawFound(out)
+            }
             "measure" -> {
                 for ((a, b) in measures) {
                     val pa = pos(a); val pb = pos(b)
@@ -899,7 +1020,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 }
             }
             else -> {
-                val pts = corners.map { pos(it) }
+                val pts = if (closed) outline() else corners.map { pos(it) }
                 for (i in 1 until pts.size) {
                     lineItem(out, pts[i - 1], pts[i], GREEN_LINE)
                     labelItem(out, pts[i - 1], pts[i], fmt(dist(pts[i - 1], pts[i])), GREEN)
@@ -909,17 +1030,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                     labelItem(out, pts[pts.size - 1], pts[0], fmt(dist(pts[pts.size - 1], pts[0])), GREEN)
                 }
                 for (p in pts) dotItem(out, p, GREEN)
-                val det = detector
-                if (det != null) {
-                    val names = LinkedHashSet<String>()
-                    for (fo in det.snapshot()) {
-                        val ok = fo.count >= 2 || fo.conf >= 0.72f
-                        val s = project(floatArrayOf(fo.x, fo.y, fo.z)) ?: continue
-                        out.add(DrawItem(DrawItem.LABEL, s[0], s[1], color = if (ok) GOLD else 0x99403850.toInt(), text = fo.label))
-                        if (ok) names.add(fo.label)
-                    }
-                    if (names.isNotEmpty()) sub = "Found: " + names.take(5).joinToString(", ") + if (names.size > 5) " +${names.size - 5}" else ""
-                }
+                sub = drawFound(out)
                 if (closed) {
                     val c = ceilingBase
                     val top = targetTop
@@ -945,11 +1056,11 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
             }
         }
 
-        if (t != null && !(mode == "height" && hBase != null) && !(mode == "room" && closed)) {
+        if (t != null && !(mode == "height" && hBase != null) && !((mode == "room" || mode == "walls") && closed)) {
             val s = project(t)
             if (s != null) out.add(DrawItem(DrawItem.RING, s[0], s[1], color = if (hit != null) GREEN_LINE else Color.WHITE))
         }
-        if (t == null && mode != "room") hint = if (floorY == null) "Point at the floor and move slowly until it's found" else hint
+        if (t == null && mode != "room" && mode != "walls") hint = if (floorY == null) "Point at the floor and move slowly until it's found" else hint
 
         overlay.items = out
         overlay.locked = hit != null
@@ -957,9 +1068,29 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         updateTexts(read, sub, hint)
     }
 
+    /** Small see-through tags for recognised things; returns the "Found: …" line. */
+    private fun drawFound(out: MutableList<DrawItem>): String {
+        val det = detector ?: return ""
+        val names = LinkedHashSet<String>()
+        val lift = 34f * resources.displayMetrics.density
+        for (fo in det.snapshot()) {
+            val ok = fo.count >= 2 || fo.conf >= 0.72f
+            val sp = project(floatArrayOf(fo.x, fo.y, fo.z)) ?: continue
+            if (ok) {
+                out.add(DrawItem(DrawItem.RING, sp[0], sp[1], color = GOLD_LINE))
+                out.add(DrawItem(DrawItem.TAG, sp[0], sp[1] - lift, color = GOLD_LINE, text = fo.label))
+                names.add(fo.label)
+            } else {
+                out.add(DrawItem(DrawItem.RING, sp[0], sp[1], color = 0x88FFFFFF.toInt()))
+            }
+        }
+        if (names.isEmpty()) return ""
+        return "Found: " + names.take(5).joinToString(", ") + if (names.size > 5) " +${names.size - 5}" else ""
+    }
+
     private fun updateTexts(read: String, sub: String, hint: String) {
         val doneLabel = when (mode) {
-            "room" -> if (closed) "Skip" else "Close room"
+            "room", "walls" -> if (closed) "Skip" else "Close room"
             else -> "Clear"
         }
         if (read == lastRead && sub == lastSub && hint == lastHint && doneLabel == lastDone) return

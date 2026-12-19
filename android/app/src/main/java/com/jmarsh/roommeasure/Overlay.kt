@@ -23,6 +23,7 @@ class DrawItem(
         const val DOT = 1
         const val LABEL = 2
         const val RING = 3
+        const val TAG = 4      // see-through label: outlined text, no filled background
     }
 }
 
@@ -42,6 +43,12 @@ class Overlay(context: Context) : View(context) {
     }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * d }
     private val rect = RectF()
+    private val tagText = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
+    private val tagStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER; color = 0xAA000000.toInt()
+        style = Paint.Style.STROKE; strokeWidth = 3f * resources.displayMetrics.density; textSize = 13f * resources.displayMetrics.density
+    }
+    private val tagBox = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * resources.displayMetrics.density }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -64,6 +71,20 @@ class Overlay(context: Context) : View(context) {
                 DrawItem.RING -> {
                     ring.color = it.color
                     canvas.drawCircle(it.x1, it.y1, 9f * d, ring)
+                }
+                DrawItem.TAG -> {
+                    val t = it.text ?: continue
+                    tagText.textSize = 13f * d
+                    val w = tagText.measureText(t) + 16f * d
+                    val h = 24f * d
+                    rect.set(it.x1 - w / 2, it.y1 - h / 2, it.x1 + w / 2, it.y1 + h / 2)
+                    tagBox.color = it.color
+                    canvas.drawRoundRect(rect, h / 2, h / 2, tagBox)
+                    canvas.drawText(t, it.x1, it.y1 + 4.5f * d, tagStroke)
+                    tagText.color = Color.WHITE
+                    canvas.drawText(t, it.x1, it.y1 + 4.5f * d, tagText)
+                    // thin leader line down to the object
+                    canvas.drawLine(it.x1, it.y1 + h / 2, it.x1, it.y1 + h / 2 + 8f * d, tagBox)
                 }
                 DrawItem.LABEL -> {
                     val t = it.text ?: continue
