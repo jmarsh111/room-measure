@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.opengl.GLES20
@@ -32,6 +34,7 @@ import com.google.ar.core.Session
 import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.TrackingState
 import org.json.JSONArray
+import java.nio.ByteOrder
 import org.json.JSONObject
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -113,6 +116,11 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
     private var closed = false
     private var lastHeight: Float? = null
 
+    // furniture recognition (room scan only)
+    private var detector: SceneDetector? = null
+    private var sensorRot = 90
+    private var lastCapture = 0L
+
     private var lastRead = ""
     private var lastSub = ""
     private var lastHint = ""
@@ -143,6 +151,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         kind = intent.getStringExtra("kind") ?: "measure"
         metric = (intent.getStringExtra("units") ?: "imperial") == "metric"
         mode = if (kind == "room") "room" else "measure"
+        if (kind == "room") detector = SceneDetector()
 
         val root = FrameLayout(this)
         surface = GLSurfaceView(this)
@@ -297,6 +306,10 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 }
                 s.configure(cfg)
                 session = s
+                try {
+                    val cm = getSystemService(CAMERA_SERVICE) as CameraManager
+                    sensorRot = cm.getCameraCharacteristics(s.cameraConfig.cameraId).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+                } catch (e: Exception) { sensorRot = 90 }
                 runOnUiThread {
                     tvDepth.text = if (depthOn) "Depth sensing on" else "No depth sensing"
                     tvDepth.visibility = View.VISIBLE
@@ -326,6 +339,8 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
     }
 
     override fun onDestroy() {
+        detector?.close()
+        detector = null
         session?.close()
         session = null
         super.onDestroy()
@@ -398,7 +413,59 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         if (frameNo % 15L == 0L) updateFloor(s)
         hitTest(frame)
         computeTarget()
+        maybeCapture(frame)
         buildOverlay()
+    }
+
+    /** About once a second during a room scan, hand a camera snapshot (+ depth) to the recogniser. */
+    private fun maybeCapture(frame: Frame) {
+        val det = detector ?: return
+        val now = System.currentTimeMillis()
+        if (det.busy || now - lastCapture < 900L) return
+        lastCapture = now
+        val cam = frame.camera
+        val image = try { frame.acquireCameraImage() } catch (e: Exception) { return }
+        val w = image.width
+        val h = image.height
+        val nv21 = try { SceneDetector.yuvToNv21(image) } catch (e: Exception) { null } finally { image.close() }
+        if (nv21 == null) return
+
+        var depth: ShortArray? = null
+        var dw = 0
+        var dh = 0
+        var drow = 0
+        if (depthOn) {
+            try {
+                val di = frame.acquireDepthImage16Bits()
+                try {
+                    val pl = di.planes[0]
+                    val sb = pl.buffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                    val arr = ShortArray(sb.remaining())
+                    sb.get(arr)
+                    depth = arr
+                    dw = di.width
+                    dh = di.height
+                    drow = pl.rowStride / 2
+                } finally {
+                    di.close()
+                }
+            } catch (e: Exception) { depth = null }
+        }
+
+        val intr = cam.imageIntrinsics
+        val f = intr.focalLength
+        val pp = intr.principalPoint
+        val dims = intr.imageDimensions
+        val sx = if (dims[0] > 0) w.toFloat() / dims[0] else 1f
+        val sy = if (dims[1] > 0) h.toFloat() / dims[1] else 1f
+        val m = FloatArray(16)
+        cam.pose.toMatrix(m, 0)
+        det.submit(Capture(
+            nv21, w, h, sensorRot,
+            f[0] * sx, f[1] * sy, pp[0] * sx, pp[1] * sy,
+            m, camPos[0], camPos[1], camPos[2],
+            depth, dw, dh, drow, floorY
+        ))
     }
 
     // ------------------------------------------------------------------ geometry
@@ -688,7 +755,28 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
             pair.put(Math.round(zr * 10000.0) / 10000.0)
             arr.put(pair)
         }
+        val objs = JSONArray()
+        val det = detector
+        if (det != null) {
+            for (fo in det.confirmed()) {
+                val x = fo.x - o[0]
+                val z = fo.z - o[2]
+                val xr = x * c - z * s
+                val zr = x * s + z * c
+                val theta = atan2(fo.facingX, fo.facingZ) + a
+                val ob = JSONObject()
+                ob.put("type", fo.type)
+                ob.put("label", fo.label)
+                ob.put("x", Math.round(xr * 1000.0) / 1000.0)
+                ob.put("z", Math.round(zr * 1000.0) / 1000.0)
+                ob.put("rot", Math.round(Math.toDegrees(theta.toDouble())))
+                ob.put("w", Math.round(fo.w * 100.0) / 100.0)
+                ob.put("h", Math.round(fo.tall * 100.0) / 100.0)
+                objs.put(ob)
+            }
+        }
         val json = JSONObject()
+        json.put("objects", objs)
         json.put("points", arr)
         json.put("height", Math.round(h * 1000.0) / 1000.0)
         runOnUiThread {
@@ -821,6 +909,17 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                     labelItem(out, pts[pts.size - 1], pts[0], fmt(dist(pts[pts.size - 1], pts[0])), GREEN)
                 }
                 for (p in pts) dotItem(out, p, GREEN)
+                val det = detector
+                if (det != null) {
+                    val names = LinkedHashSet<String>()
+                    for (fo in det.snapshot()) {
+                        val ok = fo.count >= 2 || fo.conf >= 0.72f
+                        val s = project(floatArrayOf(fo.x, fo.y, fo.z)) ?: continue
+                        out.add(DrawItem(DrawItem.LABEL, s[0], s[1], color = if (ok) GOLD else 0x99403850.toInt(), text = fo.label))
+                        if (ok) names.add(fo.label)
+                    }
+                    if (names.isNotEmpty()) sub = "Found: " + names.take(5).joinToString(", ") + if (names.size > 5) " +${names.size - 5}" else ""
+                }
                 if (closed) {
                     val c = ceilingBase
                     val top = targetTop
@@ -840,7 +939,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                     hint = if (pts.size < 3) "Next corner — go around the room in order, then tap +"
                     else "Next corner, or tap Close room when you've done them all"
                 } else {
-                    hint = if (pts.isEmpty()) "Aim at a floor corner of the room and tap +" else "Aim at the floor"
+                    hint = if (pts.isEmpty()) "Aim at a floor corner and tap +. Sweep slowly across the room so I can spot the furniture." else "Aim at the floor"
                     if (pts.isNotEmpty()) read = "${pts.size} corners"
                 }
             }

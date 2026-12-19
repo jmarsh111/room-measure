@@ -48,4 +48,6 @@ android {
 dependencies {
     implementation("com.google.ar:core:1.41.0")
     implementation("androidx.webkit:webkit:1.8.0")
+    implementation("com.google.mlkit:object-detection:17.0.1")
+    implementation("com.google.mlkit:image-labeling:17.0.7")
 }

@@ -1070,6 +1070,55 @@ function openPlan(id){
   requestAnimationFrame(() => drawPlan($('#planCanvas'), cur));
 }
 
+/* architectural-style plan symbols, in the item's own frame (x along its width, +y = its front / into the room) */
+function planSymbol(g, f, P, s){
+  const [cx, cy] = P([f.x, f.z]); const w = f.w*s, d = f.d*s;
+  g.save(); g.translate(cx, cy); g.rotate(-(f.rot||0)*Math.PI/180);
+  g.lineWidth = 1.4; g.strokeStyle = 'rgba(43,35,56,.75)'; g.fillStyle = 'rgba(125,102,179,.12)';
+  const rect = () => { g.fillRect(-w/2, -d/2, w, d); g.strokeRect(-w/2, -d/2, w, d); };
+  const T = Math.max(5, 0.12*s);   // wall thickness on screen
+  switch (f.type){
+    case 'door':
+      g.fillStyle = '#fffdf8'; g.fillRect(-w/2, -T, w, T*1.6);                       // opening in the wall
+      g.strokeStyle = '#7d66b3'; g.lineWidth = 2; g.beginPath(); g.moveTo(-w/2, 0); g.lineTo(-w/2, w); g.stroke();   // door leaf
+      g.lineWidth = 1.2; g.setLineDash([4,3]); g.beginPath(); g.arc(-w/2, 0, w, 0, Math.PI/2); g.stroke(); g.setLineDash([]);  // swing
+      break;
+    case 'window':
+      g.fillStyle = '#fffdf8'; g.fillRect(-w/2, -T, w, T*1.6);
+      g.strokeStyle = '#4a86b8'; g.lineWidth = 1.6;
+      for (const yy of [-T*.75, -T*.25, T*.35]) { g.beginPath(); g.moveTo(-w/2, yy); g.lineTo(w/2, yy); g.stroke(); }
+      g.strokeStyle = 'rgba(43,35,56,.8)'; g.beginPath(); g.moveTo(-w/2, -T); g.lineTo(-w/2, T*.6); g.moveTo(w/2, -T); g.lineTo(w/2, T*.6); g.stroke();
+      break;
+    case 'curtain': {
+      g.strokeStyle = '#b8902f'; g.lineWidth = 1.6; g.beginPath();
+      const n = Math.max(4, Math.round(f.w/.15)); for (let i = 0; i <= n; i++){ const x = -w/2 + i*w/n, y = T*.9 + (i%2 ? 3 : -3); i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); break; }
+    case 'xmastree': {
+      const r = Math.min(w, d)/2; g.fillStyle = 'rgba(47,125,91,.25)'; g.strokeStyle = '#2f7d5b'; g.lineWidth = 1.6;
+      g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill(); g.stroke();
+      g.fillStyle = '#c9a24a'; g.beginPath(); for (let i = 0; i < 10; i++){ const a = i*Math.PI/5 - Math.PI/2, rr = i%2 ? r*.18 : r*.42; g.lineTo(Math.cos(a)*rr, Math.sin(a)*rr); } g.closePath(); g.fill(); break; }
+    case 'plant': {
+      const r = Math.min(w, d)/2; g.fillStyle = 'rgba(47,125,91,.2)'; g.strokeStyle = '#2f7d5b';
+      g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill(); g.stroke();
+      for (let i = 0; i < 6; i++){ const a = i*Math.PI/3; g.beginPath(); g.moveTo(0,0); g.lineTo(Math.cos(a)*r*.8, Math.sin(a)*r*.8); g.stroke(); } break; }
+    case 'lamp': {
+      const r = Math.min(w, d)/2; g.beginPath(); g.arc(0, 0, r, 0, 7); g.stroke();
+      g.beginPath(); g.moveTo(-r*.7, -r*.7); g.lineTo(r*.7, r*.7); g.moveTo(r*.7, -r*.7); g.lineTo(-r*.7, r*.7); g.stroke(); break; }
+    case 'tv65': case 'tv55':
+      g.fillStyle = 'rgba(43,35,56,.85)'; g.fillRect(-w/2, -Math.max(d,3)/2, w, Math.max(d,3));
+      g.strokeStyle = 'rgba(43,35,56,.5)'; g.beginPath(); g.moveTo(-w*.35, 2); g.lineTo(0, w*.35); g.lineTo(w*.35, 2); g.stroke(); break;   // viewing cone
+    case 'sofa': case 'loveseat': case 'armchair':
+      rect(); g.strokeRect(-w/2, -d/2, w, d*.25); g.strokeRect(-w/2, -d/2, Math.min(w*.12, 10), d); g.strokeRect(w/2 - Math.min(w*.12, 10), -d/2, Math.min(w*.12, 10), d); break;
+    case 'bedq': case 'bedk':
+      rect(); g.strokeRect(-w/2, -d/2, w, d*.06); g.strokeRect(-w*.42, -d/2 + d*.09, w*.38, d*.16); g.strokeRect(w*.04, -d/2 + d*.09, w*.38, d*.16); break;
+    case 'dining': case 'coffee': case 'desk':
+      rect(); if (f.type === 'dining'){ g.fillStyle = 'rgba(43,35,56,.15)'; for (const sx of [-.25,.25]) for (const sy of [-1,1]) g.fillRect(sx*w - 8, sy*(d/2 + 9) - 6, 16, 12); } break;
+    case 'rug':
+      g.setLineDash([5,4]); g.strokeRect(-w/2, -d/2, w, d); g.setLineDash([]); break;
+    default: rect();
+  }
+  g.restore();
+}
+
 function drawPlan(cv, room, opts = {}){
   const dpr = opts.W ? 1 : (window.devicePixelRatio || 1);
   const W = opts.W || cv.clientWidth, H = opts.H || cv.clientHeight;
@@ -1095,13 +1144,12 @@ function drawPlan(cv, room, opts = {}){
   // floor
   g.beginPath(); pts.forEach((p,i)=>{ const [x,y]=P(p); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath();
   g.fillStyle = '#fbf7ec'; g.fill();
-  // furniture footprints
-  (room.furniture||[]).forEach(f => {
-    const [cx, cy] = P([f.x, f.z]); g.save(); g.translate(cx, cy); g.rotate(-f.rot*Math.PI/180);
-    g.fillStyle = 'rgba(63,120,200,.18)'; g.strokeStyle = 'rgba(40,80,150,.6)'; g.lineWidth = 1.2;
-    g.fillRect(-f.w*s/2, -f.d*s/2, f.w*s, f.d*s); g.strokeRect(-f.w*s/2, -f.d*s/2, f.w*s, f.d*s); g.restore();
-  });
+  // furniture (non-wall items) under the walls
+  const WALL_ITEMS = ['door','window','curtain'];
+  const ON_TOP = [...WALL_ITEMS, 'tv65', 'tv55'];
+  (room.furniture||[]).filter(f => !ON_TOP.includes(f.type)).forEach(f => planSymbol(g, f, P, s));
   // walls
+  g.beginPath(); pts.forEach((p,i)=>{ const [x,y]=P(p); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath();
   g.lineJoin = 'miter'; g.strokeStyle = '#2b2338'; g.lineWidth = Math.max(5, W/110); g.stroke();
   // labels
   const sign = polyArea(pts) > 0 ? 1 : -1;
@@ -1117,6 +1165,20 @@ function drawPlan(cv, room, opts = {}){
     const t = fmtLen(L), tw = g.measureText(t).width + 12;
     g.fillStyle = '#fffdf8'; g.fillRect(-tw/2, -fs*0.7, tw, fs*1.4);
     g.fillStyle = '#2b2338'; g.fillText(t, 0, 1); g.restore();
+  });
+  // doors, windows, curtains on top of the walls
+  (room.furniture||[]).filter(f => ON_TOP.includes(f.type)).forEach(f => planSymbol(g, f, P, s));
+  // item names
+  if (!opts.noNames) (room.furniture||[]).forEach(f => {
+    if (f.type === 'rug') return;
+    const [cx, cy] = P([f.x, f.z]); const name = f.label || (CATALOG[f.type] || CATALOG.box).name;
+    const fs2 = Math.max(10, Math.min(13, W/40)); g.font = `600 ${fs2}px Inter, system-ui, sans-serif`;
+    const tw = g.measureText(name).width;
+    if (tw > Math.max(f.w, f.d)*s*1.6 && !WALL_ITEMS.includes(f.type)) return;
+    g.fillStyle = 'rgba(43,35,56,.78)'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const off = WALL_ITEMS.includes(f.type) ? 14 : 0;
+    const a = (f.rot||0)*Math.PI/180;
+    g.fillText(name, cx + Math.sin(a)*off, cy + Math.cos(a)*off);
   });
   // corners
   pts.forEach(p => { const [x,y] = P(p); g.fillStyle = '#c9a24a'; g.beginPath(); g.arc(x,y,Math.max(3,W/200),0,7); g.fill(); });
@@ -1187,6 +1249,24 @@ const CATALOG = {
   rug:     { name:'Rug',           size:{w:2.4,d:1.7,h:0.01},   build:(g,{w,d}) => { const r=box(w,.012,d,M(0xb8826a,{roughness:1}),0,.006,0); r.castShadow=false; g.add(r); } },
   plant:   { name:'Plant',         size:{w:0.45,d:0.45,h:1.2},  build:(g,{w,d,h}) => { g.add(new THREE.Mesh(new THREE.CylinderGeometry(w*.35,w*.28,.35,20),M(0xb06a45))); g.children.at(-1).position.y=.175;
             const lf=new THREE.Mesh(new THREE.SphereGeometry(w/2,16,12),M(0x4f8a4a)); lf.scale.y=(h-.35)/w; lf.position.y=.35+(h-.35)/2; lf.castShadow=true; g.add(lf); } },
+  xmastree:{ name:'Christmas tree', size:{w:0.95,d:0.95,h:1.9}, build:(g,{w,d,h}) => {
+            const pot=new THREE.Mesh(new THREE.CylinderGeometry(w*.18,w*.15,.25,20),M(0xb03a2e)); pot.position.y=.125; g.add(pot);
+            const green=M(0x2f6b3a), green2=M(0x3a7f45); const tiers=[[1,.42],[.78,.62],[.55,.82]]; const ch=(h-.3)/2.1;
+            tiers.forEach(([r,yy],i)=>{ const c=new THREE.Mesh(new THREE.ConeGeometry(w/2*r,ch*1.2,24),i%2?green2:green); c.position.y=.25+(h-.3)*yy-ch*.35; c.castShadow=true; g.add(c); });
+            const star=new THREE.Mesh(new THREE.OctahedronGeometry(.07),M(0xe8c46a,{emissive:0x8a6a10,roughness:.3})); star.position.y=h-.02; g.add(star);
+            const tl=new THREE.PointLight(0xffd37a,.6,2.5); tl.position.y=h*.55; g.add(tl); } },
+  door:    { name:'Door',          size:{w:0.9,d:0.05,h:2.03},  build:(g,{w,d,h}) => { g.add(box(w,h,d,M(0x8b6a4c),0,h/2,0));
+            const k=new THREE.Mesh(new THREE.SphereGeometry(.03,12,8),M(0xc9a24a,{roughness:.3})); k.position.set(w/2-.08,1.0,d/2+.02); g.add(k); } },
+  window:  { name:'Window',        size:{w:1.2,d:0.08,h:1.2},   elev:0.9, build:(g,{w,d,h},e) => { const y=e??.9, fr=M(0xfffdf8), t=.05;
+            g.add(box(w,t,d,fr,0,y+t/2,0)); g.add(box(w,t,d,fr,0,y+h-t/2,0)); g.add(box(t,h,d,fr,-w/2+t/2,y+h/2,0)); g.add(box(t,h,d,fr,w/2-t/2,y+h/2,0)); g.add(box(t*.6,h,d,fr,0,y+h/2,0));
+            const gl=new THREE.Mesh(new THREE.BoxGeometry(w-.02,h-.02,.01),new THREE.MeshStandardMaterial({color:0x9cc8e8,transparent:true,opacity:.45,roughness:.1})); gl.position.set(0,y+h/2,0); g.add(gl); } },
+  curtain: { name:'Curtains',      size:{w:1.5,d:0.1,h:2.3},    build:(g,{w,d,h}) => { const n=Math.max(4,Math.round(w/.12)), a=M(0xe8dcc0), b=M(0xd8c9a6);
+            for(let i=0;i<n;i++) g.add(box(w/n+.01,h,d*.6,i%2?a:b,-w/2+(i+.5)*w/n,h/2+.02,(i%2?.25:-.25)*d)); g.add(box(w+.1,.03,.03,M(0x5b4636),0,h+.04,0)); } },
+  lamp:    { name:'Lamp',          size:{w:0.4,d:0.4,h:1.6},    build:(g,{w,d,h}) => { const m=M(0x3b3346);
+            const b=new THREE.Mesh(new THREE.CylinderGeometry(w*.35,w*.4,.04,20),m); b.position.y=.02; g.add(b);
+            const p=new THREE.Mesh(new THREE.CylinderGeometry(.015,.015,h-.3,8),m); p.position.y=(h-.3)/2; g.add(p);
+            const sh=new THREE.Mesh(new THREE.CylinderGeometry(w*.3,w*.5,.32,24,1,true),M(0xf3e6c3,{side:THREE.DoubleSide,emissive:0x6b5520})); sh.position.y=h-.16; g.add(sh);
+            const l=new THREE.PointLight(0xffd9a0,1.4,5); l.position.y=h-.2; l.castShadow=false; g.add(l); } },
   box:     { name:'Box (custom)',  size:{w:1,d:0.6,h:0.8},      build:(g,{w,d,h}) => g.add(box(w,h,d,M(0x9aa8b6),0,h/2,0)) },
 };
 
@@ -1305,7 +1385,7 @@ function select(g){
   if (!g){ V.selBox.visible = false; $('#selPanel').classList.add('hidden'); $('#v3Hint').classList.remove('hidden'); return; }
   V.selBox.setFromObject(g); V.selBox.visible = true;
   const it = g.userData.item, u = smallUnit();
-  $('#selName').textContent = (CATALOG[it.type] || CATALOG.box).name;
+  $('#selName').textContent = it.label || (CATALOG[it.type] || CATALOG.box).name;
   $('#selUnit').textContent = `sizes in ${smallName()}`;
   $('#dW').value = +(it.w/u).toFixed(1); $('#dD').value = +(it.d/u).toFixed(1); $('#dH').value = +(it.h/u).toFixed(1);
   $('#selPanel').classList.remove('hidden'); $('#v3Hint').classList.add('hidden');
@@ -1348,17 +1428,46 @@ $('#v3Back').onclick = close3D;
 
 window.addEventListener('resize', () => { if (!$('#plan').classList.contains('hidden') && cur) drawPlan($('#planCanvas'), cur); });
 
-$('#ver').textContent = NATIVE ? 'Android app ' + NATIVE.version() : 'Web version 5.0 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
+$('#ver').textContent = NATIVE ? 'Android app ' + NATIVE.version() : 'Web version 5.1 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
 if (NATIVE){
   // in the Android app: AR is native; the tilt method is the secondary option
   $('#startArMeasure').textContent = 'Tilt method';
   $('#getApp').classList.add('hidden');
   $('#tPh').style.bottom = 'calc(max(22px,env(safe-area-inset-bottom)) + 100px)';
 }
+const clampN = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+/* push items onto the nearest wall and turn them to face into the room */
+function placeAgainstWalls(points, items){
+  const sign = polyArea(points) > 0 ? 1 : -1;
+  for (const it of items){
+    const wallItem = ['door','window','curtain'].includes(it.type);
+    const backToWall = ['sofa','loveseat','bedq','bedk','dresser','shelf','fridge','tv65','tv55','tvstand','desk'].includes(it.type);
+    if (!wallItem && !backToWall) continue;
+    let best = null;
+    points.forEach((p, i) => {
+      const q = points[(i+1) % points.length], dx = q[0]-p[0], dz = q[1]-p[1], L = Math.hypot(dx, dz); if (L < .2) return;
+      const t = clampN(((it.x-p[0])*dx + (it.z-p[1])*dz)/(L*L), 0, 1);
+      const px = p[0] + dx*t, pz = p[1] + dz*t, dd = Math.hypot(it.x-px, it.z-pz);
+      if (!best || dd < best.dd) best = { dd, px, pz, nx: -dz/L*sign, nz: dx/L*sign };
+    });
+    if (!best || best.dd > (wallItem ? 1.2 : 0.7)) continue;
+    const back = wallItem ? (it.type === 'curtain' ? .08 : 0) : it.d/2 + .02;
+    it.x = +(best.px + best.nx*back).toFixed(3); it.z = +(best.pz + best.nz*back).toFixed(3);
+    it.rot = Math.round(Math.atan2(best.nx, best.nz)*180/Math.PI);
+  }
+}
 window.onNativeRoom = r => {
   if (!r || !r.points || r.points.length < 3) return;
-  const room = newRoom(`Room ${rooms.length + 1}`, r.points, r.height || DEFAULT_H);
-  openPlan(room.id); toast('Room saved');
+  const items = (r.objects || []).map(o => {
+    const type = CATALOG[o.type] ? o.type : 'box', c = CATALOG[type], sz = { ...c.size };
+    if (o.w > .2 && !['plant','xmastree','lamp','door'].includes(type)) sz.w = +clampN(o.w, c.size.w*.6, c.size.w*1.6).toFixed(2);
+    if (o.h > .3 && ['xmastree','plant','shelf','fridge','curtain'].includes(type)) sz.h = +clampN(o.h, c.size.h*.6, c.size.h*1.5).toFixed(2);
+    return { id: Math.random().toString(36).slice(2,8), type, label: o.label || c.name, x: o.x, z: o.z, rot: o.rot || 0, ...sz };
+  });
+  placeAgainstWalls(r.points, items);
+  const room = newRoom(`Room ${rooms.length + 1}`, r.points, r.height || DEFAULT_H, items);
+  openPlan(room.id);
+  toast(items.length ? `Room saved · ${items.length} item${items.length > 1 ? 's' : ''} placed` : 'Room saved');
 };
 window.nativeBack = () => {
   if (!$('#tilt').classList.contains('hidden')){ tiltClose(); return true; }
