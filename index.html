@@ -1209,19 +1209,23 @@ function editWall(i){
   const P = cur.points, n = P.length, p = P[i], q = P[(i+1)%n], curL = Math.hypot(q[0]-p[0], q[1]-p[1]);
   const v = prompt(`Wall ${i+1} measures ${fmtLen(curL)}.\nType the real length ${units === 'metric' ? 'in meters (e.g. 4.25)' : "in feet and inches (e.g. 13 6 for 13' 6\")"}:`);
   const L = parseLen(v); if (!(L > 0.2 && L < 100)) return;
+  toast(applyWallLength(cur, i, L));
+  saveRooms(); openPlan(cur.id);
+}
+/* set wall i of a room to length L; returns a message saying what changed */
+function applyWallLength(room, i, L){
+  const P = room.points, n = P.length, p = P[i], q = P[(i+1)%n], curL = Math.hypot(q[0]-p[0], q[1]-p[1]);
   if (isRect(P)){
     // exact: slide the far side of the room so this wall and the one opposite get the new length
     const ux = (q[0]-p[0])/curL, uz = (q[1]-p[1])/curL, dl = L - curL;
     for (const k of [(i+1)%n, (i+2)%n]) P[k] = [+(P[k][0] + ux*dl).toFixed(4), +(P[k][1] + uz*dl).toFixed(4)];
-    toast(`Wall ${i+1} and the wall opposite set to ${fmtLen(L)}`);
-  } else {
-    // other shapes: scale the whole room (fixes an overall size error)
-    const f = L / curL, [ox, oz] = P[0];
-    cur.points = P.map(([x, z]) => [+(ox + (x-ox)*f).toFixed(4), +(oz + (z-oz)*f).toFixed(4)]);
-    (cur.furniture || []).forEach(it => { it.x = +(ox + (it.x-ox)*f).toFixed(3); it.z = +(oz + (it.z-oz)*f).toFixed(3); });
-    toast(`Whole room scaled so wall ${i+1} is ${fmtLen(L)}`);
+    return `Wall ${i+1} and the wall opposite set to ${fmtLen(L)}`;
   }
-  saveRooms(); openPlan(cur.id);
+  // other shapes: scale the whole room (fixes an overall size error)
+  const f = L / curL, [ox, oz] = P[0];
+  room.points = P.map(([x, z]) => [+(ox + (x-ox)*f).toFixed(4), +(oz + (z-oz)*f).toFixed(4)]);
+  (room.furniture || []).forEach(it => { it.x = +(ox + (it.x-ox)*f).toFixed(3); it.z = +(oz + (it.z-oz)*f).toFixed(3); });
+  return `Whole room scaled so wall ${i+1} is ${fmtLen(L)}`;
 }
 $('#planCanvas').addEventListener('click', e => {
   const cv = $('#planCanvas'), m = cv._map; if (!m || !cur) return;
@@ -1472,7 +1476,7 @@ $('#v3Back').onclick = close3D;
 
 window.addEventListener('resize', () => { if (!$('#plan').classList.contains('hidden') && cur) drawPlan($('#planCanvas'), cur); });
 
-$('#ver').textContent = NATIVE ? 'Android app ' + NATIVE.version() : 'Web version 5.2 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
+$('#ver').textContent = NATIVE ? 'Android app ' + NATIVE.version() : 'Web version 5.3 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
 if (NATIVE){
   // in the Android app: AR is native; the tilt method is the secondary option
   $('#startArMeasure').textContent = 'Tilt method';
@@ -1529,8 +1533,18 @@ window.onNativeRoom = r => {
   placeAgainstWalls(r.points, kept);
   items.length = 0; items.push(...kept);
   const room = newRoom(`Room ${rooms.length + 1}`, r.points, r.height || DEFAULT_H, items);
+  // wall lengths measured with the Measure tab during the scan
+  const meas = (r.measured || []).filter(m => m.wall >= 0 && m.wall < room.points.length && m.length > 0.3);
+  if (meas.length){
+    if (isRect(room.points)) meas.forEach(m => applyWallLength(room, m.wall, m.length));
+    else { const m = meas[0]; applyWallLength(room, m.wall, m.length); }
+    saveRooms();
+  }
   openPlan(room.id);
-  toast(items.length ? `Room saved · ${items.length} item${items.length > 1 ? 's' : ''} placed` : 'Room saved');
+  const bits = [];
+  if (items.length) bits.push(`${items.length} item${items.length > 1 ? 's' : ''} placed`);
+  if (meas.length) bits.push(`${meas.length} wall${meas.length > 1 ? 's' : ''} set from your measurements`);
+  toast('Room saved' + (bits.length ? ' · ' + bits.join(' · ') : ''));
 };
 window.nativeBack = () => {
   if (!$('#tilt').classList.contains('hidden')){ tiltClose(); return true; }
