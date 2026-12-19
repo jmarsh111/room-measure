@@ -14,7 +14,8 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = runNumber
-        versionName = "5.0.$runNumber"
+        versionName = "5.1.$runNumber"
+        ndk { abiFilters += listOf("arm64-v8a") }   // modern 64-bit phones only; keeps the download small
     }
 
     signingConfigs {
