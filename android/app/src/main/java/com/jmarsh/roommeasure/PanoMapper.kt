@@ -21,14 +21,19 @@ class PanoMapper {
     class Result(val outline: List<FloatArray>, val ceilingY: Float?, val columns: List<Column>)
 
     private val VOX = 0.05f
-    private val vox = HashMap<Long, Int>()
-    val spots = ArrayList<FloatArray>()          // where the user stood (x, z)
+    /** Points are stored relative to an anchor so ARCore's drift corrections carry over. */
+    class Seg { val vox = HashMap<Long, Float>(); val spots = ArrayList<FloatArray>() }
+    val segs = ArrayList<Seg>()
+    private var vox = HashMap<Long, Float>()      // merged world voxels (built in compute)
+    val spots = ArrayList<FloatArray>()           // where the user stood (x, z), world, for live display
+    /** quick top-down picture of the upper walls for the on-screen mini-map (world coords, 10 cm) */
+    val mini = HashMap<Long, Float>()
     val cover = Array(2) { BooleanArray(BINS) }  // [0] level turn, [1] tilted-up turn
     var frames = 0
         private set
 
     fun reset() {
-        vox.clear(); spots.clear(); frames = 0
+        vox.clear(); spots.clear(); segs.clear(); mini.clear(); frames = 0
         for (b in cover) b.fill(false)
     }
 
@@ -46,10 +51,22 @@ class PanoMapper {
         if (dirY > 0.12f && dirY < 0.85f) cover[1][bin] = true
     }
 
-    fun addSpot(x: Float, z: Float) {
+    fun newSeg() { segs.add(Seg()) }
+
+    /** Remember where the user stood: world (x,y,z) and, for the current segment, local coords. */
+    fun addSpot(x: Float, y: Float, z: Float, inv: FloatArray) {
         for (s in spots) if (hypot(s[0] - x, s[1] - z) < 0.4f) return
-        if (spots.size < 60) spots.add(floatArrayOf(x, z))
+        if (spots.size < 200) spots.add(floatArrayOf(x, z))
+        val seg = segs.lastOrNull() ?: return
+        seg.spots.add(floatArrayOf(
+            inv[0] * x + inv[4] * y + inv[8] * z + inv[12],
+            inv[1] * x + inv[5] * y + inv[9] * z + inv[13],
+            inv[2] * x + inv[6] * y + inv[10] * z + inv[14]))
     }
+
+    fun miniKey(x: Float, z: Float): Long = key(floor(x / 0.1f).toInt(), 0, floor(z / 0.1f).toInt())
+    fun miniX(k: Long) = (kx(k) + 0.5f) * 0.1f
+    fun miniZ(k: Long) = (kz(k) + 0.5f) * 0.1f
 
     private fun key(ix: Int, iy: Int, iz: Int): Long =
         ((ix + OFF).toLong() shl 40) or ((iy + OFF).toLong() shl 20) or (iz + OFF).toLong()
@@ -58,24 +75,39 @@ class PanoMapper {
     private fun ky(k: Long) = ((k shr 20) and MASK).toInt() - OFF
     private fun kz(k: Long) = (k and MASK).toInt() - OFF
 
-    /** Add one depth image (millimetres), with intrinsics scaled to the depth image and the camera pose (4x4, column-major). */
-    fun addDepth(depth: ShortArray, dw: Int, dh: Int, rowShorts: Int, fx: Float, fy: Float, cx: Float, cy: Float, m: FloatArray) {
+    /**
+     * Add one depth image (millimetres), with intrinsics scaled to the depth image, the camera pose (4x4,
+     * column-major) and the inverse pose of the current anchor. Close readings get far more weight.
+     */
+    fun addDepth(depth: ShortArray, dw: Int, dh: Int, rowShorts: Int, fx: Float, fy: Float, cx: Float, cy: Float,
+                 m: FloatArray, inv: FloatArray, camY: Float) {
+        val seg = segs.lastOrNull() ?: return
+        val sv = seg.vox
         frames++
         var v = 0
         while (v < dh) {
             var u = 0
             while (u < dw) {
                 val mm = depth[v * rowShorts + u].toInt() and 0xFFFF
-                if (mm in 300..6500) {
+                if (mm in 300..6000) {
                     val d = mm / 1000f
+                    val dd = max(d, 0.8f)
+                    val wgt = 1f / (dd * dd)
                     val xc = (u - cx) / fx * d
                     val yc = -(v - cy) / fy * d
                     val zc = -d
                     val wx = m[0] * xc + m[4] * yc + m[8] * zc + m[12]
                     val wy = m[1] * xc + m[5] * yc + m[9] * zc + m[13]
                     val wz = m[2] * xc + m[6] * yc + m[10] * zc + m[14]
-                    val k = key(floor(wx / VOX).toInt(), floor(wy / VOX).toInt(), floor(wz / VOX).toInt())
-                    if (vox.size < 400000 || vox.containsKey(k)) vox[k] = (vox[k] ?: 0) + 1
+                    val lx = inv[0] * wx + inv[4] * wy + inv[8] * wz + inv[12]
+                    val ly = inv[1] * wx + inv[5] * wy + inv[9] * wz + inv[13]
+                    val lz = inv[2] * wx + inv[6] * wy + inv[10] * wz + inv[14]
+                    val k = key(floor(lx / VOX).toInt(), floor(ly / VOX).toInt(), floor(lz / VOX).toInt())
+                    if (sv.size < 120000 || sv.containsKey(k)) sv[k] = (sv[k] ?: 0f) + wgt
+                    if (wy > camY + 0.35f && d < 4.5f) {
+                        val mk = miniKey(wx, wz)
+                        if (mini.size < 20000 || mini.containsKey(mk)) mini[mk] = (mini[mk] ?: 0f) + wgt
+                    }
                 }
                 u += 2
             }
@@ -83,38 +115,60 @@ class PanoMapper {
         }
     }
 
-    fun compute(floorY: Float): Result? {
-        if (spots.isEmpty()) return null
+    /** anchorMats[i] = current pose (4x4, column-major) of segment i's anchor. */
+    fun compute(floorY: Float, anchorMats: List<FloatArray>): Result? {
+        val world = HashMap<Long, Float>()
+        val wSpots = ArrayList<FloatArray>()
+        for (i in segs.indices) {
+            val m = anchorMats.getOrNull(i) ?: continue
+            for ((k, c) in segs[i].vox) {
+                val lx = (kx(k) + 0.5f) * VOX; val ly = (ky(k) + 0.5f) * VOX; val lz = (kz(k) + 0.5f) * VOX
+                val wx = m[0] * lx + m[4] * ly + m[8] * lz + m[12]
+                val wy = m[1] * lx + m[5] * ly + m[9] * lz + m[13]
+                val wz = m[2] * lx + m[6] * ly + m[10] * lz + m[14]
+                val wk = key(floor(wx / VOX).toInt(), floor(wy / VOX).toInt(), floor(wz / VOX).toInt())
+                world[wk] = (world[wk] ?: 0f) + c
+            }
+            for (sp in segs[i].spots) {
+                val wx = m[0] * sp[0] + m[4] * sp[1] + m[8] * sp[2] + m[12]
+                val wz = m[2] * sp[0] + m[6] * sp[1] + m[10] * sp[2] + m[14]
+                if (wSpots.none { hypot(it[0] - wx, it[1] - wz) < 0.4f }) wSpots.add(floatArrayOf(wx, wz))
+            }
+        }
+        vox = world
+        if (wSpots.isEmpty()) return null
+        val spots = wSpots
 
         // 1) ceiling: the densest horizontal layer well above the floor
-        val yHist = HashMap<Int, Int>()
+        val yHist = HashMap<Int, Float>()
         for ((k, c) in vox) {
             val y = (ky(k) + 0.5f) * VOX
-            if (y > floorY + 1.9f && y < floorY + 4.5f) yHist[ky(k)] = (yHist[ky(k)] ?: 0) + c
+            if (y > floorY + 1.9f && y < floorY + 4.5f) yHist[ky(k)] = (yHist[ky(k)] ?: 0f) + c
         }
         var ceilY: Float? = null
-        var bestC = 0
-        for ((iy, c) in yHist) if (c > bestC) { bestC = c; ceilY = (iy + 0.5f) * VOX }
-        if (bestC < 150) ceilY = null
+        var bestC = 0f
+        var totalC = 0f
+        for ((iy, c) in yHist) { totalC += c; if (c > bestC) { bestC = c; ceilY = (iy + 0.5f) * VOX } }
+        if (bestC < 20f || bestC < totalC * 0.12f) ceilY = null
         val ceil = ceilY ?: (floorY + 2.44f)
 
         // 2) wall band: above door tops when the ceiling allows, so open doorways don't leak
         var lo = if (ceil - floorY > 2.35f) floorY + 2.08f else floorY + 1.55f
         val hi = ceil - 0.1f
         if (hi - lo < 0.15f) lo = hi - 0.3f
-        val p2 = HashMap<Long, Int>()
+        val p2 = HashMap<Long, Float>()
         for ((k, c) in vox) {
             val y = (ky(k) + 0.5f) * VOX
             if (y < lo || y > hi) continue
             val k2 = key(kx(k), 0, kz(k))
-            p2[k2] = (p2[k2] ?: 0) + c
+            p2[k2] = (p2[k2] ?: 0f) + c
         }
-        if (p2.size < 120) return null
+        if (p2.size < 80) return null
         val px = FloatArray(p2.size)
         val pz = FloatArray(p2.size)
         val pw = FloatArray(p2.size)
         var n = 0
-        for ((k, c) in p2) { px[n] = (kx(k) + 0.5f) * VOX; pz[n] = (kz(k) + 0.5f) * VOX; pw[n] = min(c, 6).toFloat(); n++ }
+        for ((k, c) in p2) { px[n] = (kx(k) + 0.5f) * VOX; pz[n] = (kz(k) + 0.5f) * VOX; pw[n] = min(c, 6f); n++ }
 
         // 3) main direction of the walls (rooms are mostly square-cornered)
         var bestT = 0.0
@@ -148,19 +202,19 @@ class PanoMapper {
         val gw = ((xs.last() + 1f - minU) / G).toInt() + 1
         val gh = ((zs.last() + 1f - minW) / G).toInt() + 1
         if (gw <= 0 || gh <= 0 || gw * gh > 4_000_000) return null
-        val occ = IntArray(gw * gh)
+        val occ = FloatArray(gw * gh)
         for (i in 0 until n) {
             val gi = ((us[i] - minU) / G).toInt(); val gj = ((ws[i] - minW) / G).toInt()
-            if (gi in 0 until gw && gj in 0 until gh) occ[gj * gw + gi] += pw[i].toInt()
+            if (gi in 0 until gw && gj in 0 until gh) occ[gj * gw + gi] += pw[i]
         }
         val wall = BooleanArray(gw * gh)
         for (j in 0 until gh) for (i in 0 until gw) {
-            var s = 0
+            var s = 0f
             for (dj in -1..1) for (di in -1..1) {
                 val a = i + di; val b = j + dj
                 if (a in 0 until gw && b in 0 until gh) s += occ[b * gw + a]
             }
-            wall[j * gw + i] = occ[j * gw + i] >= 2 || s >= 6
+            wall[j * gw + i] = occ[j * gw + i] >= 1.5f || s >= 4f
         }
         val free = IntArray(gw * gh)
         val path = IntArray(200)
@@ -346,7 +400,7 @@ class PanoMapper {
         for (v in sm) top = max(top, v)
         var total = 0f
         for (v in h) total += v
-        val thr = max(top * 0.12f, total * 0.015f)
+        val thr = max(top * 0.08f, total * 0.012f)
         val cand = ArrayList<Pair<Float, Float>>()
         for (b in 1 until nb - 1) if (sm[b] >= thr && sm[b] >= sm[b - 1] && sm[b] > sm[b + 1]) cand.add((mn + (b - 1 + 0.5f) * B) to sm[b])
         // strongest first, no two closer than 30 cm

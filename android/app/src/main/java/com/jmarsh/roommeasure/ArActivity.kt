@@ -130,6 +130,11 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
     private var panoColumns: List<PanoMapper.Column> = emptyList()
     @Volatile private var panoBusy = false
     private var ceilingFromScan: Float? = null
+    private val panoAnchors = ArrayList<Anchor>()
+    private var lastSegPos: FloatArray? = null
+    @Volatile private var panoStep = 1          // 1 = walk the walls, 2 = turn for the furniture
+    private var miniItems: List<DrawItem> = emptyList()
+    private var lastMini = 0L
 
     private class WLine(val px: Float, val pz: Float, val dx: Float, val dz: Float)
 
@@ -553,7 +558,18 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
     /** Panorama: note which way we're looking, where we stand, and (5x a second) add a depth image. */
     private fun panoCollect(frame: Frame) {
         pano.markView(camDir[0], camDir[1], camDir[2])
-        pano.addSpot(camPos[0], camPos[2])
+        // a new anchor about every metre walked; points are stored relative to it
+        val ls = lastSegPos
+        if (ls == null || hypot(camPos[0] - ls[0], camPos[2] - ls[2]) > 1.0f) {
+            val an = anchorAt(camPos)
+            if (an != null) { panoAnchors.add(an); pano.newSeg(); lastSegPos = camPos.copyOf() }
+        }
+        val anc = panoAnchors.lastOrNull() ?: return
+        val am = FloatArray(16)
+        anc.pose.toMatrix(am, 0)
+        val inv = FloatArray(16)
+        if (!Matrix.invertM(inv, 0, am, 0)) return
+        pano.addSpot(camPos[0], camPos[1], camPos[2], inv)
         val now = System.currentTimeMillis()
         if (!depthOn || now - lastPano < 200L) return
         lastPano = now
@@ -580,7 +596,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 val pp = intr.principalPoint
                 val m = FloatArray(16)
                 cam.pose.toMatrix(m, 0)
-                pano.addDepth(arr, dw, dh, pl.rowStride / 2, f[0] * sx, f[1] * sy, pp[0] * sx, pp[1] * sy, m)
+                pano.addDepth(arr, dw, dh, pl.rowStride / 2, f[0] * sx, f[1] * sy, pp[0] * sx, pp[1] * sy, m, inv, camPos[1])
             } finally {
                 di.close()
             }
@@ -594,9 +610,10 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         if (panoBusy) return
         panoBusy = true
         val fl = floorLevel()
+        val mats = panoAnchors.map { val mm = FloatArray(16); it.pose.toMatrix(mm, 0); mm }
         runOnUiThread { tvHint.text = "Building the floor plan…" }
         panoExec.execute {
-            val res = try { pano.compute(fl) } catch (e: Exception) { null }
+            val res = try { pano.compute(fl, mats) } catch (e: Exception) { null }
             surface.queueEvent {
                 panoBusy = false
                 if (res == null) {
@@ -916,7 +933,10 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 if (b != null) { b.detach(); hBase = null }
                 else if (heights.isNotEmpty()) { heights.removeAt(heights.size - 1).first.detach() }
             }
-            "pano" -> { pano.reset(); toast("Panorama restarted") }
+            "pano" -> {
+                pano.reset(); for (a in panoAnchors) a.detach(); panoAnchors.clear(); lastSegPos = null
+                panoStep = 1; toast("Panorama restarted")
+            }
             "walls" -> {
                 val pend = wallPending
                 if (closed) { closed = false; frozen = null }
@@ -946,7 +966,12 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 if (closed) {
                     val lh = lastHeight
                     finishRoom(if (lh != null && lh > 1.8f && lh < 6f) lh else 2.44f)
-                } else if (mode == "pano") panoFinish() else if (mode == "walls") closeWalls() else closeRoom()
+                } else if (mode == "pano") {
+                    if (panoStep == 1) {
+                        if (pano.frames < 15) toast("Walk around the walls first")
+                        else { panoStep = 2; toast("Step 2: stand near the middle and turn slowly for the furniture") }
+                    } else panoFinish()
+                } else if (mode == "walls") closeWalls() else closeRoom()
             }
         }
     }
@@ -1079,7 +1104,8 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 val cy = viewH / 2f
                 val dpx = resources.displayMetrics.density
                 val curYaw = atan2(camDir[0].toDouble(), (-camDir[2]).toDouble())
-                for (band in 0..1) {
+                if (panoStep == 1) out.addAll(miniMap())
+                for (band in (if (panoStep == 1) IntRange.EMPTY else 0..0)) {
                     val rr = (if (band == 0) 74f else 90f) * dpx
                     val on = if (band == 0) GREEN_LINE else GOLD_LINE
                     for (b in 0 until PanoMapper.BINS) {
@@ -1091,15 +1117,16 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                         out.add(DrawItem(DrawItem.ARC, cx, cy, start, 14f, if (pano.cover[band][b]) on else 0x55FFFFFF, r = rr))
                     }
                 }
-                val pct = (pano.coverage() * 100).roundToLong()
-                read = "Scanned $pct%"
                 val lowDone = pano.cover[0].count { it }
-                val highDone = pano.cover[1].count { it }
-                hint = when {
-                    panoBusy -> "Building the floor plan…"
-                    lowDone < PanoMapper.BINS * 0.85 -> "Turn slowly all the way around, phone held level (inner ring). Pause on furniture."
-                    highDone < PanoMapper.BINS * 0.85 -> "Now turn again with the phone tilted up so the tops of the walls show (outer ring)"
-                    else -> "Odd-shaped room? Walk to the next area and turn there too. Tap Done when you've covered it all."
+                if (panoStep == 1) {
+                    read = "Step 1 · walls"
+                    hint = if (panoBusy) "Building the floor plan…"
+                    else "Walk around the room 4–6 ft from the walls, camera on the wall, tilted up a little so the top of the wall shows. Finish where you started, then tap Next."
+                } else {
+                    read = "Step 2 · furniture ${(lowDone * 100 / PanoMapper.BINS)}%"
+                    hint = if (panoBusy) "Building the floor plan…"
+                    else if (lowDone < PanoMapper.BINS * 0.85) "Stand near the middle. Turn slowly all the way around, phone level, pausing on each piece of furniture."
+                    else "Tap Done to build the floor plan"
                 }
                 sub = drawFound(out)
             }
@@ -1246,13 +1273,50 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         updateTexts(read, sub, hint)
     }
 
+    /** Top-down sketch of the walls seen so far (upper wall points), centred on you, north up. */
+    private fun miniMap(): List<DrawItem> {
+        val now = System.currentTimeMillis()
+        if (now - lastMini < 400L) return miniItems
+        lastMini = now
+        val d = resources.displayMetrics.density
+        val size = 150f * d
+        val x0 = 14f * d
+        val y0 = viewH - 150f * d - size
+        val span = 14f                       // metres across the map
+        val sc = size / span
+        val items = ArrayList<DrawItem>()
+        items.add(DrawItem(DrawItem.BOX, x0, y0, x0 + size, y0 + size, 0x99101018.toInt()))
+        val cx = camPos[0]; val cz = camPos[2]
+        val cell = max(2f * d, 0.1f * sc)
+        var n = 0
+        for ((k, w) in pano.mini) {
+            if (w < 0.25f) continue
+            val mx = pano.miniX(k) - cx; val mz = pano.miniZ(k) - cz
+            if (abs(mx) > span / 2 || abs(mz) > span / 2) continue
+            val sx = x0 + size / 2 + mx * sc; val sy = y0 + size / 2 + mz * sc
+            items.add(DrawItem(DrawItem.BOX, sx, sy, sx + cell, sy + cell, GREEN_LINE))
+            if (++n > 3000) break
+        }
+        for (sp in pano.spots) {
+            val mx = sp[0] - cx; val mz = sp[1] - cz
+            if (abs(mx) > span / 2 || abs(mz) > span / 2) continue
+            val sx = x0 + size / 2 + mx * sc; val sy = y0 + size / 2 + mz * sc
+            items.add(DrawItem(DrawItem.BOX, sx - d, sy - d, sx + d, sy + d, 0xAAFFFFFF.toInt()))
+        }
+        val ccx = x0 + size / 2; val ccy = y0 + size / 2
+        items.add(DrawItem(DrawItem.LINE, ccx, ccy, ccx + camDir[0] * 18f * d, ccy + camDir[2] * 18f * d, GOLD_LINE))
+        items.add(DrawItem(DrawItem.DOT, ccx, ccy, color = GOLD))
+        miniItems = items
+        return items
+    }
+
     /** Small see-through tags for recognised things; returns the "Found: …" line. */
     private fun drawFound(out: MutableList<DrawItem>): String {
         val det = detector ?: return ""
         val names = LinkedHashSet<String>()
         val lift = 34f * resources.displayMetrics.density
         for (fo in det.snapshot()) {
-            val ok = fo.count >= 2 || fo.conf >= 0.72f
+            val ok = fo.count >= 2 || fo.conf >= 0.9f
             val sp = project(floatArrayOf(fo.x, fo.y, fo.z)) ?: continue
             if (ok) {
                 out.add(DrawItem(DrawItem.RING, sp[0], sp[1], color = GOLD_LINE))
@@ -1268,7 +1332,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
 
     private fun updateTexts(read: String, sub: String, hint: String) {
         val doneLabel = when (mode) {
-            "pano" -> "Done"
+            "pano" -> if (panoStep == 1) "Next" else "Done"
             "room", "walls" -> if (closed) "Skip" else "Close room"
             else -> "Clear"
         }

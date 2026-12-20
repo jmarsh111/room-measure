@@ -26,6 +26,7 @@ class DrawItem(
         const val RING = 3
         const val TAG = 4      // see-through label: outlined text, no filled background
         const val ARC = 5      // ring segment: x1,y1 centre, x2 start angle, y2 sweep, r radius
+        const val BOX = 6      // filled rectangle x1,y1 - x2,y2
     }
 }
 
@@ -74,6 +75,10 @@ class Overlay(context: Context) : View(context) {
                 DrawItem.RING -> {
                     ring.color = it.color
                     canvas.drawCircle(it.x1, it.y1, 9f * d, ring)
+                }
+                DrawItem.BOX -> {
+                    fill.color = it.color
+                    canvas.drawRect(it.x1, it.y1, it.x2, it.y2, fill)
                 }
                 DrawItem.ARC -> {
                     arcPaint.color = it.color

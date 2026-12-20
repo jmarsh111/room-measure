@@ -28,7 +28,8 @@ class Found(
     var tall: Float,         // estimated height, 0 = unknown
     var facingX: Float, var facingZ: Float,  // unit vector from the object toward where the camera was
     var conf: Float,
-    var count: Int = 1
+    var count: Int = 1,
+    var wsum: Float = 1f
 )
 
 /**
@@ -69,7 +70,7 @@ class SceneDetector {
     fun snapshot(): List<Found> = synchronized(found) { found.map { it } }
 
     /** The things good enough to put on the floor plan. */
-    fun confirmed(): List<Found> = synchronized(found) { found.filter { it.count >= 2 || it.conf >= 0.72f } }
+    fun confirmed(): List<Found> = synchronized(found) { found.filter { it.count >= 2 || it.conf >= 0.9f } }
 
     fun close() {
         exec.shutdown()
@@ -193,7 +194,8 @@ class SceneDetector {
             if (hl > 0.2f && back > 0f) { pw[0] += hx / hl * back; pw[2] += hz / hl * back }
         }
         val dist = hypot(pw[0] - c.camX, pw[2] - c.camZ)
-        if (dist > 9f || dist < 0.3f) return
+        if (dist > 5.5f || dist < 0.3f) return
+        val wt = 1f / max(dist, 1f)   // close sightings count more
 
         // rough real size from the box and the distance
         var estW = 0f
@@ -214,16 +216,18 @@ class SceneDetector {
             val near = found.firstOrNull { it.type == t && hypot(it.x - pw[0], it.z - pw[2]) < mergeRadius(t) }
             if (near != null) {
                 val n = near.count.toFloat()
-                near.x = (near.x * n + pw[0]) / (n + 1)
-                near.y = (near.y * n + pw[1]) / (n + 1)
-                near.z = (near.z * n + pw[2]) / (n + 1)
+                val ws = near.wsum
+                near.x = (near.x * ws + pw[0] * wt) / (ws + wt)
+                near.y = (near.y * ws + pw[1] * wt) / (ws + wt)
+                near.z = (near.z * ws + pw[2] * wt) / (ws + wt)
+                near.wsum = ws + wt
                 if (estW > 0f) near.w = if (near.w > 0f) (near.w * n + estW) / (n + 1) else estW
                 if (estH > 0f) near.tall = if (near.tall > 0f) (near.tall * n + estH) / (n + 1) else estH
                 near.conf = max(near.conf, conf)
                 near.count++
                 if (conf > 0.8f) near.label = label
             } else if (found.size < 40) {
-                found.add(Found(t, label, pw[0], pw[1], pw[2], estW, estH, fx, fz, conf))
+                found.add(Found(t, label, pw[0], pw[1], pw[2], estW, estH, fx, fz, conf, 1, wt))
             }
         }
     }
