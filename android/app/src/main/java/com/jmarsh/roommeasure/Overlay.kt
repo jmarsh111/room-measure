@@ -16,7 +16,8 @@ class DrawItem(
     val x2: Float = 0f, val y2: Float = 0f,
     val color: Int = Color.WHITE,
     val text: String? = null,
-    val dashed: Boolean = false
+    val dashed: Boolean = false,
+    val r: Float = 0f       // ARC radius
 ) {
     companion object {
         const val LINE = 0
@@ -24,6 +25,7 @@ class DrawItem(
         const val LABEL = 2
         const val RING = 3
         const val TAG = 4      // see-through label: outlined text, no filled background
+        const val ARC = 5      // ring segment: x1,y1 centre, x2 start angle, y2 sweep, r radius
     }
 }
 
@@ -43,6 +45,7 @@ class Overlay(context: Context) : View(context) {
     }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * d }
     private val rect = RectF()
+    private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 9f * resources.displayMetrics.density; strokeCap = Paint.Cap.BUTT }
     private val tagText = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
     private val tagStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER; color = 0xAA000000.toInt()
@@ -71,6 +74,11 @@ class Overlay(context: Context) : View(context) {
                 DrawItem.RING -> {
                     ring.color = it.color
                     canvas.drawCircle(it.x1, it.y1, 9f * d, ring)
+                }
+                DrawItem.ARC -> {
+                    arcPaint.color = it.color
+                    rect.set(it.x1 - it.r, it.y1 - it.r, it.x1 + it.r, it.y1 + it.r)
+                    canvas.drawArc(rect, it.x2, it.y2, false, arcPaint)
                 }
                 DrawItem.TAG -> {
                     val t = it.text ?: continue

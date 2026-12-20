@@ -1113,6 +1113,9 @@ function planSymbol(g, f, P, s){
       rect(); g.strokeRect(-w/2, -d/2, w, d*.06); g.strokeRect(-w*.42, -d/2 + d*.09, w*.38, d*.16); g.strokeRect(w*.04, -d/2 + d*.09, w*.38, d*.16); break;
     case 'dining': case 'coffee': case 'desk':
       rect(); if (f.type === 'dining'){ g.fillStyle = 'rgba(43,35,56,.15)'; for (const sx of [-.25,.25]) for (const sy of [-1,1]) g.fillRect(sx*w - 8, sy*(d/2 + 9) - 6, 16, 12); } break;
+    case 'column':
+      g.fillStyle = 'rgba(43,35,56,.8)'; g.fillRect(-w/2, -d/2, w, d);
+      g.strokeStyle = '#fffdf8'; g.lineWidth = 1; g.beginPath(); g.moveTo(-w/2, -d/2); g.lineTo(w/2, d/2); g.moveTo(w/2, -d/2); g.lineTo(-w/2, d/2); g.stroke(); break;
     case 'rug':
       g.setLineDash([5,4]); g.strokeRect(-w/2, -d/2, w, d); g.setLineDash([]); break;
     default: rect();
@@ -1172,7 +1175,7 @@ function drawPlan(cv, room, opts = {}){
   (room.furniture||[]).filter(f => ON_TOP.includes(f.type)).forEach(f => planSymbol(g, f, P, s));
   // item names
   if (!opts.noNames) (room.furniture||[]).forEach(f => {
-    if (f.type === 'rug') return;
+    if (f.type === 'rug' || f.type === 'column') return;
     const [cx, cy] = P([f.x, f.z]); const name = f.label || (CATALOG[f.type] || CATALOG.box).name;
     const fs2 = Math.max(10, Math.min(13, W/40)); g.font = `600 ${fs2}px Inter, system-ui, sans-serif`;
     const tw = g.measureText(name).width;
@@ -1315,6 +1318,7 @@ const CATALOG = {
             const p=new THREE.Mesh(new THREE.CylinderGeometry(.015,.015,h-.3,8),m); p.position.y=(h-.3)/2; g.add(p);
             const sh=new THREE.Mesh(new THREE.CylinderGeometry(w*.3,w*.5,.32,24,1,true),M(0xf3e6c3,{side:THREE.DoubleSide,emissive:0x6b5520})); sh.position.y=h-.16; g.add(sh);
             const l=new THREE.PointLight(0xffd9a0,1.4,5); l.position.y=h-.2; l.castShadow=false; g.add(l); } },
+  column:  { name:'Column',        size:{w:0.4,d:0.4,h:2.44},   build:(g,{w,d,h}) => g.add(box(w,h,d,M(0xe9e2d0),0,h/2,0)) },
   box:     { name:'Box (custom)',  size:{w:1,d:0.6,h:0.8},      build:(g,{w,d,h}) => g.add(box(w,h,d,M(0x9aa8b6),0,h/2,0)) },
 };
 
@@ -1476,7 +1480,7 @@ $('#v3Back').onclick = close3D;
 
 window.addEventListener('resize', () => { if (!$('#plan').classList.contains('hidden') && cur) drawPlan($('#planCanvas'), cur); });
 
-$('#ver').textContent = NATIVE ? 'Android app ' + NATIVE.version() : 'Web version 5.3 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
+$('#ver').textContent = NATIVE ? 'Android app ' + NATIVE.version() : 'Web version 5.4 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
 if (NATIVE){
   // in the Android app: AR is native; the tilt method is the secondary option
   $('#startArMeasure').textContent = 'Tilt method';
@@ -1527,6 +1531,7 @@ window.onNativeRoom = r => {
     const type = CATALOG[o.type] ? o.type : 'box', c = CATALOG[type], sz = { ...c.size };
     if (o.w > .2 && !['plant','xmastree','lamp','door'].includes(type)) sz.w = +clampN(o.w, c.size.w*.6, c.size.w*1.6).toFixed(2);
     if (o.h > .3 && ['xmastree','plant','shelf','fridge','curtain'].includes(type)) sz.h = +clampN(o.h, c.size.h*.6, c.size.h*1.5).toFixed(2);
+    if (type === 'column'){ sz.w = +o.w || .4; sz.d = +o.d || .4; sz.h = r.height || o.h || DEFAULT_H; }
     return { id: Math.random().toString(36).slice(2,8), type, label: o.label || c.name, x: o.x, z: o.z, rot: o.rot || 0, ...sz };
   });
   const kept = items.filter(it => keepInside(r.points, it));

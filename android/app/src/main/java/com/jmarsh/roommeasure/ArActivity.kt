@@ -124,6 +124,13 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
     private var squareUp = true
     private var frozen: List<FloatArray>? = null     // room outline once it's closed
 
+    // panorama scan
+    private val pano = PanoMapper()
+    private var lastPano = 0L
+    private var panoColumns: List<PanoMapper.Column> = emptyList()
+    @Volatile private var panoBusy = false
+    private var ceilingFromScan: Float? = null
+
     private class WLine(val px: Float, val pz: Float, val dx: Float, val dz: Float)
 
     private fun floorLevel(): Float = floorY ?: (camPos[1] - 1.4f)
@@ -275,7 +282,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         kind = intent.getStringExtra("kind") ?: "measure"
         metric = (intent.getStringExtra("units") ?: "imperial") == "metric"
-        mode = if (kind == "room") "walls" else "measure"
+        mode = if (kind == "room") "pano" else "measure"
         if (kind == "room") detector = SceneDetector()
 
         val root = FrameLayout(this)
@@ -305,7 +312,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         modesRow.background = modesBg
         modesRow.setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
         run {
-            val tabs = if (kind == "room") listOf("walls" to "Walls", "room" to "Corners", "measure" to "Measure") else listOf("measure" to "Measure", "height" to "Height")
+            val tabs = if (kind == "room") listOf("pano" to "Panorama", "walls" to "Walls", "room" to "Corners", "measure" to "Measure") else listOf("measure" to "Measure", "height" to "Height")
             for ((key, label) in tabs) {
                 val b = pill(label, Color.TRANSPARENT, 14f)
                 b.setOnClickListener { setMode(key) }
@@ -434,6 +441,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                     sensorRot = cm.getCameraCharacteristics(s.cameraConfig.cameraId).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
                 } catch (e: Exception) { sensorRot = 90 }
                 runOnUiThread {
+                    if (!depthOn && mode == "pano") { setMode("walls"); Toast.makeText(this, "Panorama needs depth sensing — using Walls", Toast.LENGTH_LONG).show() }
                     tvDepth.text = if (depthOn) "Depth sensing on" else "No depth sensing"
                     tvDepth.visibility = View.VISIBLE
                 }
@@ -462,6 +470,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
     }
 
     override fun onDestroy() {
+        panoExec.shutdown()
         detector?.close()
         detector = null
         session?.close()
@@ -537,7 +546,72 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         hitTest(frame)
         computeTarget()
         maybeCapture(frame)
+        if (mode == "pano" && !closed && !panoBusy) panoCollect(frame)
         buildOverlay()
+    }
+
+    /** Panorama: note which way we're looking, where we stand, and (5x a second) add a depth image. */
+    private fun panoCollect(frame: Frame) {
+        pano.markView(camDir[0], camDir[1], camDir[2])
+        pano.addSpot(camPos[0], camPos[2])
+        val now = System.currentTimeMillis()
+        if (!depthOn || now - lastPano < 200L) return
+        lastPano = now
+        val cam = frame.camera
+        try {
+            val di = frame.acquireDepthImage16Bits()
+            try {
+                val pl = di.planes[0]
+                val sb = pl.buffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                val arr = ShortArray(sb.remaining())
+                sb.get(arr)
+                val dw = di.width
+                val dh = di.height
+                // use whichever camera intrinsics match the depth image's shape
+                val ti = cam.textureIntrinsics
+                val ii = cam.imageIntrinsics
+                val ta = ti.imageDimensions[0].toFloat() / max(1, ti.imageDimensions[1])
+                val ia = ii.imageDimensions[0].toFloat() / max(1, ii.imageDimensions[1])
+                val da = dw.toFloat() / max(1, dh)
+                val intr = if (abs(ta - da) < abs(ia - da)) ti else ii
+                val sx = dw.toFloat() / max(1, intr.imageDimensions[0])
+                val sy = dh.toFloat() / max(1, intr.imageDimensions[1])
+                val f = intr.focalLength
+                val pp = intr.principalPoint
+                val m = FloatArray(16)
+                cam.pose.toMatrix(m, 0)
+                pano.addDepth(arr, dw, dh, pl.rowStride / 2, f[0] * sx, f[1] * sy, pp[0] * sx, pp[1] * sy, m)
+            } finally {
+                di.close()
+            }
+        } catch (e: Exception) { }
+    }
+
+    private val panoExec = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun panoFinish() {
+        if (pano.frames < 15) { toast("Turn slowly around the room first, until the rings fill in"); return }
+        if (panoBusy) return
+        panoBusy = true
+        val fl = floorLevel()
+        runOnUiThread { tvHint.text = "Building the floor plan…" }
+        panoExec.execute {
+            val res = try { pano.compute(fl) } catch (e: Exception) { null }
+            surface.queueEvent {
+                panoBusy = false
+                if (res == null) {
+                    toast("Couldn't find the walls yet — turn again with the phone tilted up so the tops of the walls show")
+                } else {
+                    frozen = res.outline
+                    panoColumns = res.columns
+                    closed = true
+                    val cy = res.ceilingY
+                    ceilingFromScan = if (cy != null) cy - fl else null
+                    val ch = ceilingFromScan
+                    finishRoom(if (ch != null && ch > 1.8f && ch < 6f) ch else 2.44f)
+                }
+            }
+        }
     }
 
     /** About once a second during a room scan, hand a camera snapshot (+ depth) to the recogniser. */
@@ -702,6 +776,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         if ((mode == "walls" || mode == "room") && closed) { ceilingTarget(); return }
         when (mode) {
             "walls" -> target = hit
+            "pano" -> target = null
             "measure" -> {
                 val first = mFirst
                 if (first == null) {
@@ -762,6 +837,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
     private fun addPoint() {
         if (!tracking) { toast("Move the phone slowly until tracking starts"); return }
         val t = target
+        if (mode == "pano") { toast("No tapping needed — just turn slowly. Tap Done when the rings are full."); return }
         if (t == null) {
             if (mode == "walls" && !closed) { toast("Point at the wall until the circle turns green"); return }
             toast(if (mode == "height" || corners.isEmpty()) "Aim at the floor first — move the phone slowly to find it" else "No surface found — move the phone slowly")
@@ -840,6 +916,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 if (b != null) { b.detach(); hBase = null }
                 else if (heights.isNotEmpty()) { heights.removeAt(heights.size - 1).first.detach() }
             }
+            "pano" -> { pano.reset(); toast("Panorama restarted") }
             "walls" -> {
                 val pend = wallPending
                 if (closed) { closed = false; frozen = null }
@@ -869,7 +946,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 if (closed) {
                     val lh = lastHeight
                     finishRoom(if (lh != null && lh > 1.8f && lh < 6f) lh else 2.44f)
-                } else if (mode == "walls") closeWalls() else closeRoom()
+                } else if (mode == "pano") panoFinish() else if (mode == "walls") closeWalls() else closeRoom()
             }
         }
     }
@@ -914,6 +991,20 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
             }
         }
         val json = JSONObject()
+        for (col in panoColumns) {
+            val x = col.x - o[0]
+            val z = col.z - o[2]
+            val ob = JSONObject()
+            ob.put("type", "column")
+            ob.put("label", "Column")
+            ob.put("x", Math.round((x * c - z * s) * 1000.0) / 1000.0)
+            ob.put("z", Math.round((x * s + z * c) * 1000.0) / 1000.0)
+            ob.put("rot", Math.round(-Math.toDegrees((col.angle - a).toDouble())))
+            ob.put("w", Math.round(col.w * 100.0) / 100.0)
+            ob.put("d", Math.round(col.d * 100.0) / 100.0)
+            ob.put("h", Math.round(h * 100.0) / 100.0)
+            objs.put(ob)
+        }
         json.put("objects", objs)
         json.put("measured", measuredWalls(pts))
         json.put("points", arr)
@@ -983,6 +1074,35 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         val t = target
 
         when (if (mode == "walls" && closed) "room" else mode) {
+            "pano" -> {
+                val cx = viewW / 2f
+                val cy = viewH / 2f
+                val dpx = resources.displayMetrics.density
+                val curYaw = atan2(camDir[0].toDouble(), (-camDir[2]).toDouble())
+                for (band in 0..1) {
+                    val rr = (if (band == 0) 74f else 90f) * dpx
+                    val on = if (band == 0) GREEN_LINE else GOLD_LINE
+                    for (b in 0 until PanoMapper.BINS) {
+                        val centre = (b + 0.5) / PanoMapper.BINS * 2 * PI - PI
+                        var delta = Math.toDegrees(centre - curYaw)
+                        while (delta > 180) delta -= 360
+                        while (delta < -180) delta += 360
+                        val start = (-90 + delta - 7).toFloat()
+                        out.add(DrawItem(DrawItem.ARC, cx, cy, start, 14f, if (pano.cover[band][b]) on else 0x55FFFFFF, r = rr))
+                    }
+                }
+                val pct = (pano.coverage() * 100).roundToLong()
+                read = "Scanned $pct%"
+                val lowDone = pano.cover[0].count { it }
+                val highDone = pano.cover[1].count { it }
+                hint = when {
+                    panoBusy -> "Building the floor plan…"
+                    lowDone < PanoMapper.BINS * 0.85 -> "Turn slowly all the way around, phone held level (inner ring). Pause on furniture."
+                    highDone < PanoMapper.BINS * 0.85 -> "Now turn again with the phone tilted up so the tops of the walls show (outer ring)"
+                    else -> "Odd-shaped room? Walk to the next area and turn there too. Tap Done when you've covered it all."
+                }
+                sub = drawFound(out)
+            }
             "walls" -> {
                 // tapped spots and the wall line through each pair
                 for ((a, b) in wallTaps) { val pa = pos(a); val pb = pos(b); dotItem(out, pa, GREEN); dotItem(out, pb, GREEN); lineItem(out, pa, pb, 0x996CC49A.toInt(), true) }
@@ -1118,7 +1238,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
             val s = project(t)
             if (s != null) out.add(DrawItem(DrawItem.RING, s[0], s[1], color = if (mode == "measure" && snappedCorner) GOLD_LINE else if (hit != null) GREEN_LINE else Color.WHITE))
         }
-        if (t == null && mode != "room" && mode != "walls") hint = if (floorY == null) "Point at the floor and move slowly until it's found" else hint
+        if (t == null && mode != "room" && mode != "walls" && mode != "pano") hint = if (floorY == null) "Point at the floor and move slowly until it's found" else hint
 
         overlay.items = out
         overlay.locked = hit != null
@@ -1148,6 +1268,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
 
     private fun updateTexts(read: String, sub: String, hint: String) {
         val doneLabel = when (mode) {
+            "pano" -> "Done"
             "room", "walls" -> if (closed) "Skip" else "Close room"
             else -> "Clear"
         }
