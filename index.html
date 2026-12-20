@@ -143,6 +143,8 @@
   .dims input{width:100%;margin-top:3px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px;font-size:16px}
   .tools{display:flex;gap:8px}
   .tools button{flex:1;background:var(--panel2);border-radius:10px;padding:10px 4px;font-size:14px;font-weight:600}
+  #zoomBtns{position:absolute;right:12px;top:calc(max(10px,env(safe-area-inset-top)) + 96px);z-index:2;display:flex;flex-direction:column;gap:8px}
+  #zoomBtns button{width:44px;height:44px;border-radius:12px;background:var(--panel);box-shadow:var(--shadow);border:1px solid var(--line);font-size:22px;font-weight:600;color:var(--fg)}
   #v3Hint{position:absolute;left:50%;transform:translateX(-50%);top:calc(max(10px,env(safe-area-inset-top)) + 52px);z-index:2;background:rgba(255,255,255,.9);box-shadow:var(--shadow);padding:6px 12px;border-radius:10px;font-size:13px;color:var(--muted);white-space:nowrap}
 
   dialog{background:var(--panel);color:var(--fg);border:0;border-radius:18px;padding:18px;width:min(92vw,380px)}
@@ -289,9 +291,11 @@
   <div id="v3Top">
     <button class="back" id="v3Back">‹ Plan</button>
     <div class="title" id="v3Title"></div>
+    <button class="pill" id="moveBtn">Turn</button>
     <button class="pill" id="viewBtn">Top view</button>
   </div>
-  <div id="v3Hint">Drag furniture to move it · pinch to zoom</div>
+  <div id="v3Hint">One finger turns · two fingers pinch to zoom and drag to move</div>
+  <div id="zoomBtns"><button id="zIn">＋</button><button id="zOut">−</button><button id="zFit" title="Fit room">⤢</button></div>
   <div id="v3Bottom">
     <div id="selPanel" class="hidden">
       <div class="hdr"><b id="selName"></b><small class="muted" id="selUnit"></small></div>
@@ -1330,7 +1334,10 @@ function init3D(){
   r.outputColorSpace = THREE.SRGBColorSpace;
   const sc = new THREE.Scene(); sc.background = new THREE.Color(0xf3ecda);
   const cam = new THREE.PerspectiveCamera(50, 1, 0.05, 100);
-  const ctr = new OrbitControls(cam, cv); ctr.enableDamping = true; ctr.maxPolarAngle = Math.PI/2 - 0.05; ctr.minDistance = 1; ctr.maxDistance = 80;
+  const ctr = new OrbitControls(cam, cv); ctr.enableDamping = true; ctr.dampingFactor = 0.12; ctr.maxPolarAngle = Math.PI/2 - 0.05; ctr.minDistance = 0.6; ctr.maxDistance = 80;
+  // one finger turns (or moves, in Move mode); two fingers pinch to zoom toward your fingers and drag to move
+  ctr.screenSpacePanning = false; ctr.zoomToCursor = true; ctr.zoomSpeed = 1.1; ctr.panSpeed = 1.0; ctr.rotateSpeed = 0.8;
+  ctr.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
   sc.add(new THREE.HemisphereLight(0xffffff, 0x8a7f70, 1.6));
   const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
   sc.add(sun); sc.add(sun.target);
@@ -1424,6 +1431,21 @@ function setView(v){
   V.ctr.target.copy(c); V.ctr.update();
 }
 $('#viewBtn').onclick = () => setView(V.view === 'top' ? 'angle' : 'top');
+$('#moveBtn').onclick = () => {
+  const moving = V.ctr.touches.ONE === THREE.TOUCH.PAN;
+  V.ctr.touches.ONE = moving ? THREE.TOUCH.ROTATE : THREE.TOUCH.PAN;
+  V.ctr.mouseButtons.LEFT = moving ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+  $('#moveBtn').textContent = moving ? 'Turn' : 'Move';
+  toast(moving ? 'One finger turns the view' : 'One finger slides the view');
+};
+function zoomBy(f){
+  const c = V.cam, t = V.ctr.target, d = c.position.clone().sub(t);
+  const len = THREE.MathUtils.clamp(d.length()*f, V.ctr.minDistance, V.ctr.maxDistance);
+  c.position.copy(t).add(d.setLength(len)); V.ctr.update();
+}
+$('#zIn').onclick = () => zoomBy(0.75);
+$('#zOut').onclick = () => zoomBy(1.33);
+$('#zFit').onclick = () => setView(V.view || 'angle');
 
 function makeFurniture(it){
   const g = new THREE.Group(), c = CATALOG[it.type] || CATALOG.box;
@@ -1480,7 +1502,7 @@ $('#v3Back').onclick = close3D;
 
 window.addEventListener('resize', () => { if (!$('#plan').classList.contains('hidden') && cur) drawPlan($('#planCanvas'), cur); });
 
-$('#ver').textContent = NATIVE ? 'Android app ' + NATIVE.version() : 'Web version 5.4 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
+$('#ver').textContent = NATIVE ? 'Android app ' + NATIVE.version() : 'Web version 5.5 · ' + (navigator.xr ? 'WebXR available' : 'no WebXR in this browser');
 if (NATIVE){
   // in the Android app: AR is native; the tilt method is the secondary option
   $('#startArMeasure').textContent = 'Tilt method';

@@ -132,6 +132,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
     private var ceilingFromScan: Float? = null
     private val panoAnchors = ArrayList<Anchor>()
     private var lastSegPos: FloatArray? = null
+    @Volatile private var furnitureOn = true     // off = only walls, doors and windows
     @Volatile private var panoStep = 1          // 1 = walk the walls, 2 = turn for the furniture
     private var miniItems: List<DrawItem> = emptyList()
     private var lastMini = 0L
@@ -361,6 +362,21 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         val lpDepth = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
         lpDepth.setMargins(0, 0, dp(14f), dp(130f))
         root.addView(tvDepth, lpDepth)
+
+        if (kind == "room") {
+            val furn = pill("Furniture: On", GOLD, 12f)
+            furn.setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+            furn.setOnClickListener {
+                furnitureOn = !furnitureOn
+                furn.text = if (furnitureOn) "Furniture: On" else "Furniture: Off"
+                val g = GradientDrawable(); g.setColor(if (furnitureOn) GOLD else DARK); g.cornerRadius = dp(40f).toFloat()
+                furn.background = g
+                Toast.makeText(this, if (furnitureOn) "Furniture will be placed" else "Only walls, doors and windows", Toast.LENGTH_SHORT).show()
+            }
+            val lpF = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
+            lpF.setMargins(0, 0, dp(14f), dp(165f))
+            root.addView(furn, lpF)
+        }
 
         // bottom: undo, add, done
         val bottom = LinearLayout(this)
@@ -967,8 +983,9 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                     val lh = lastHeight
                     finishRoom(if (lh != null && lh > 1.8f && lh < 6f) lh else 2.44f)
                 } else if (mode == "pano") {
-                    if (panoStep == 1) {
-                        if (pano.frames < 15) toast("Walk around the walls first")
+                    if (panoStep == 1 && !furnitureOn) panoFinish()
+                    else if (panoStep == 1) {
+                        if (pano.frames < 15) toast("Scan the walls first")
                         else { panoStep = 2; toast("Step 2: stand near the middle and turn slowly for the furniture") }
                     } else panoFinish()
                 } else if (mode == "walls") closeWalls() else closeRoom()
@@ -999,6 +1016,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         val det = detector
         if (det != null) {
             for (fo in det.confirmed()) {
+                if (!furnitureOn && fo.type != "door" && fo.type != "window") continue
                 val x = fo.x - o[0]
                 val z = fo.z - o[2]
                 val xr = x * c - z * s
@@ -1121,7 +1139,8 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
                 if (panoStep == 1) {
                     read = "Step 1 · walls"
                     hint = if (panoBusy) "Building the floor plan…"
-                    else "Walk around the room 4–6 ft from the walls, camera on the wall, tilted up a little so the top of the wall shows. Finish where you started, then tap Next."
+                    else (if (pano.frames < 40) "Small room: stand in the middle and turn slowly. Large or odd-shaped: walk around 4–6 ft from the walls. Keep the camera tilted up a little so the tops of the walls show." 
+                          else "Keep going until every wall shows on the map, then tap " + (if (furnitureOn) "Next" else "Done"))
                 } else {
                     read = "Step 2 · furniture ${(lowDone * 100 / PanoMapper.BINS)}%"
                     hint = if (panoBusy) "Building the floor plan…"
@@ -1316,6 +1335,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
         val names = LinkedHashSet<String>()
         val lift = 34f * resources.displayMetrics.density
         for (fo in det.snapshot()) {
+            if (!furnitureOn && fo.type != "door" && fo.type != "window") continue
             val ok = fo.count >= 2 || fo.conf >= 0.9f
             val sp = project(floatArrayOf(fo.x, fo.y, fo.z)) ?: continue
             if (ok) {
@@ -1332,7 +1352,7 @@ class ArActivity : Activity(), GLSurfaceView.Renderer {
 
     private fun updateTexts(read: String, sub: String, hint: String) {
         val doneLabel = when (mode) {
-            "pano" -> if (panoStep == 1) "Next" else "Done"
+            "pano" -> if (panoStep == 1 && furnitureOn) "Next" else "Done"
             "room", "walls" -> if (closed) "Skip" else "Close room"
             else -> "Clear"
         }
